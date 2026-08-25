@@ -41,6 +41,10 @@ class EditorBottomSheet extends StatefulWidget {
   final void Function(int layerIndex, int styleIndex)? onDeleteStylePoint;
   final void Function(int layerIndex, int pointIndex, Offset position)?
       onSetPathPointPosition;
+  final void Function(int layerIndex, int styleIndex, Size size)?
+      onSetStylePointSize;
+  final void Function(int layerIndex, int styleIndex, double intensity)?
+      onSetStylePointIntensity;
 
   const EditorBottomSheet({
     super.key,
@@ -73,6 +77,8 @@ class EditorBottomSheet extends StatefulWidget {
     this.onDeleteStylePointAtCurrent,
     this.onDeleteStylePoint,
     this.onSetPathPointPosition,
+    this.onSetStylePointSize,
+    this.onSetStylePointIntensity,
   });
 
   @override
@@ -192,6 +198,10 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
                           onDeleteStylePoint: widget.onDeleteStylePoint,
                           onSetPathPointPosition:
                               widget.onSetPathPointPosition,
+                          onSetStylePointSize:
+                              widget.onSetStylePointSize,
+                          onSetStylePointIntensity:
+                              widget.onSetStylePointIntensity,
                         ),
                       ),
                     SizedBox(height: bottomInset > 0 ? bottomInset : 0),

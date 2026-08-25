@@ -137,8 +137,21 @@ class MosaicLayer {
   /// 描画に必要なキーフレームが揃っているか
   bool get hasContent => pathKeyframes.isNotEmpty && styleKeyframes.isNotEmpty;
 
-  /// 指定時刻でレイヤーがアクティブ（表示対象）かどうか
+  /// 表示範囲の前後に加える安全マージン。
+  /// 開始/終了の指定はフレーム単位ではないため、境界ちょうどで切ると
+  /// 1〜数フレーム分だけモザイクが外れて被写体が露出することがある。
+  /// 前後を少し広めに覆うことでそれを防ぐ
+  static const Duration activeMargin = Duration(milliseconds: 100);
+
+  /// 指定時刻でレイヤーがアクティブ（表示対象）かどうか。
+  /// [activeMargin] のぶん前後に広げて判定する
   bool isActiveAt(Duration time) {
+    return time >= startTime - activeMargin &&
+        time <= endTime + activeMargin;
+  }
+
+  /// 表示範囲そのもの（マージンなし）に入っているか。UI表示用
+  bool isStrictlyActiveAt(Duration time) {
     return time >= startTime && time <= endTime;
   }
 

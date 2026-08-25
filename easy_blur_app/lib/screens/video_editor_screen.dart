@@ -797,6 +797,39 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     _scheduleSave();
   }
 
+  /// 基準のサイズを絶対値で設定（基準一覧の手動調整から）
+  void _setStylePointSize(int layerIndex, int styleIndex, Size size) {
+    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
+    final layer = _project.layers[layerIndex];
+    if (layer.locked) return;
+    if (styleIndex < 0 || styleIndex >= layer.styleKeyframes.length) {
+      return;
+    }
+    setState(() {
+      layer.styleKeyframes[styleIndex].size = Size(
+        size.width.clamp(20.0, _videoSize.width),
+        size.height.clamp(20.0, _videoSize.height),
+      );
+    });
+    _scheduleSave();
+  }
+
+  /// 基準の強度を設定（基準一覧の手動調整から）
+  void _setStylePointIntensity(
+      int layerIndex, int styleIndex, double intensity) {
+    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
+    final layer = _project.layers[layerIndex];
+    if (layer.locked) return;
+    if (styleIndex < 0 || styleIndex >= layer.styleKeyframes.length) {
+      return;
+    }
+    setState(() {
+      layer.styleKeyframes[styleIndex].intensity =
+          intensity.clamp(2.0, 60.0);
+    });
+    _scheduleSave();
+  }
+
   /// リサイズは基準（サイズ）のみを編集し、経路には触れない。
   /// 中心固定で拡大縮小されるため、追跡済みの経路が崩れない
   void _resizeLayer(
@@ -1052,6 +1085,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       onDeleteStylePointAtCurrent: _deleteStylePointAtCurrent,
       onDeleteStylePoint: _deleteStylePoint,
       onSetPathPointPosition: _setPathPointPosition,
+      onSetStylePointSize: _setStylePointSize,
+      onSetStylePointIntensity: _setStylePointIntensity,
     );
 
     return Stack(

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../utils/theme.dart';
@@ -38,6 +39,10 @@ class LayerPanel extends StatefulWidget {
   final void Function(int layerIndex, int styleIndex)? onDeleteStylePoint;
   final void Function(int layerIndex, int pointIndex, Offset position)?
       onSetPathPointPosition;
+  final void Function(int layerIndex, int styleIndex, Size size)?
+      onSetStylePointSize;
+  final void Function(int layerIndex, int styleIndex, double intensity)?
+      onSetStylePointIntensity;
 
   const LayerPanel({
     super.key,
@@ -69,6 +74,8 @@ class LayerPanel extends StatefulWidget {
     this.onDeleteStylePointAtCurrent,
     this.onDeleteStylePoint,
     this.onSetPathPointPosition,
+    this.onSetStylePointSize,
+    this.onSetStylePointIntensity,
   });
 
   @override
@@ -84,6 +91,9 @@ class _LayerPanelState extends State<LayerPanel> {
 
   /// 経路点一覧を展開中のレイヤーID（デフォルトは閉じておく）
   final Set<String> _pathListIds = {};
+
+  /// 基準一覧を展開中のレイヤーID（デフォルトは閉じておく）
+  final Set<String> _styleListIds = {};
 
   /// 前回のレイヤーID（新規追加検出用）
   Set<String> _prevIds = {};
@@ -109,6 +119,7 @@ class _LayerPanelState extends State<LayerPanel> {
       _expandedIds.removeAll(removedIds);
       _timeTabIds.removeAll(removedIds);
       _pathListIds.removeAll(removedIds);
+      _styleListIds.removeAll(removedIds);
     }
     _prevIds = currentIds;
   }
@@ -119,6 +130,16 @@ class _LayerPanelState extends State<LayerPanel> {
         _pathListIds.remove(id);
       } else {
         _pathListIds.add(id);
+      }
+    });
+  }
+
+  void _toggleStyleList(String id) {
+    setState(() {
+      if (_styleListIds.contains(id)) {
+        _styleListIds.remove(id);
+      } else {
+        _styleListIds.add(id);
       }
     });
   }
@@ -317,6 +338,17 @@ class _LayerPanelState extends State<LayerPanel> {
                     ? null
                     : (pIndex, pos) =>
                         widget.onSetPathPointPosition!(index, pIndex, pos),
+            isStyleListExpanded: _styleListIds.contains(layer.id),
+            onStyleListToggle: () => _toggleStyleList(layer.id),
+            onSetStylePointSize: widget.onSetStylePointSize == null
+                ? null
+                : (sIndex, size) =>
+                    widget.onSetStylePointSize!(index, sIndex, size),
+            onSetStylePointIntensity:
+                widget.onSetStylePointIntensity == null
+                    ? null
+                    : (sIndex, v) => widget.onSetStylePointIntensity!(
+                        index, sIndex, v),
           );
         },
       ),
@@ -361,6 +393,11 @@ class _LayerTile extends StatelessWidget {
   final VoidCallback? onPathListToggle;
   final void Function(int pointIndex, Offset position)?
       onSetPathPointPosition;
+  final bool isStyleListExpanded;
+  final VoidCallback? onStyleListToggle;
+  final void Function(int styleIndex, Size size)? onSetStylePointSize;
+  final void Function(int styleIndex, double intensity)?
+      onSetStylePointIntensity;
 
   const _LayerTile({
     super.key,
@@ -397,6 +434,10 @@ class _LayerTile extends StatelessWidget {
     this.isPathListExpanded = false,
     this.onPathListToggle,
     this.onSetPathPointPosition,
+    this.isStyleListExpanded = false,
+    this.onStyleListToggle,
+    this.onSetStylePointSize,
+    this.onSetStylePointIntensity,
   });
 
   IconData get _typeIcon {
@@ -576,7 +617,8 @@ class _LayerTile extends StatelessWidget {
                             // 動画: 現在時刻が表示範囲外なら明示
                             if (showTimeRange &&
                                 currentTime != null &&
-                                !layer.isActiveAt(currentTime!)) ...[
+                                !layer.isStrictlyActiveAt(
+                                    currentTime!)) ...[
                               const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -971,6 +1013,11 @@ class _LayerTile extends StatelessWidget {
               isPathListExpanded: isPathListExpanded,
               onPathListToggle: onPathListToggle,
               onSetPathPointPosition: onSetPathPointPosition,
+              stylePoints: layer.styleKeyframes,
+              isStyleListExpanded: isStyleListExpanded,
+              onStyleListToggle: onStyleListToggle,
+              onSetStylePointSize: onSetStylePointSize,
+              onSetStylePointIntensity: onSetStylePointIntensity,
               onSetStart: onSetStart,
               onSetEnd: onSetEnd,
               onSeekTo: onSeekTo,
@@ -980,7 +1027,7 @@ class _LayerTile extends StatelessWidget {
               onAddStylePointAtCurrent: onAddStylePointAtCurrent,
               onDeleteStylePointAtCurrent: onDeleteStylePointAtCurrent,
               onDeleteStylePoint: onDeleteStylePoint,
-              isActive: layer.isActiveAt(currentTime!),
+              isActive: layer.isStrictlyActiveAt(currentTime!),
             )
           else
             _buildLookProperties(state),
@@ -1376,6 +1423,14 @@ class _TimeRangeControl extends StatelessWidget {
   final VoidCallback? onPathListToggle;
   final void Function(int pointIndex, Offset position)?
       onSetPathPointPosition;
+
+  /// 基準の実データ（一覧の手動調整用）
+  final List<StylePoint> stylePoints;
+  final bool isStyleListExpanded;
+  final VoidCallback? onStyleListToggle;
+  final void Function(int styleIndex, Size size)? onSetStylePointSize;
+  final void Function(int styleIndex, double intensity)?
+      onSetStylePointIntensity;
   final VoidCallback? onSetStart;
   final VoidCallback? onSetEnd;
   final ValueChanged<Duration>? onSeekTo;
@@ -1398,6 +1453,11 @@ class _TimeRangeControl extends StatelessWidget {
     required this.isPathListExpanded,
     required this.onPathListToggle,
     required this.onSetPathPointPosition,
+    required this.stylePoints,
+    required this.isStyleListExpanded,
+    required this.onStyleListToggle,
+    required this.onSetStylePointSize,
+    required this.onSetStylePointIntensity,
     required this.onSetStart,
     required this.onSetEnd,
     required this.onSeekTo,
@@ -1560,6 +1620,12 @@ class _TimeRangeControl extends StatelessWidget {
           count: styleTimes.length,
           markerColor: AppTheme.warning,
           atCurrent: hasStyleAtCurrent,
+          trailing: onStyleListToggle == null || stylePoints.isEmpty
+              ? null
+              : _ListToggleChip(
+                  isExpanded: isStyleListExpanded,
+                  onTap: onStyleListToggle!,
+                ),
         ),
         const SizedBox(height: 6),
         Row(
@@ -1587,6 +1653,24 @@ class _TimeRangeControl extends StatelessWidget {
               ),
             ),
           ],
+        ),
+        // 基準の一覧（必要なときだけ開く。サイズ・強度の手動調整用）
+        AnimatedSize(
+          duration: AppTheme.animNormal,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: isStyleListExpanded && stylePoints.isNotEmpty
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _StylePointList(
+                    points: stylePoints,
+                    currentTime: currentTime,
+                    onSeekTo: onSeekTo,
+                    onSetSize: onSetStylePointSize,
+                    onSetIntensity: onSetStylePointIntensity,
+                  ),
+                )
+              : const SizedBox(width: double.infinity, height: 0),
         ),
         const SizedBox(height: 4),
         Text(
@@ -1985,6 +2069,210 @@ class _PathPointList extends StatelessWidget {
   }
 }
 
+/// 基準の一覧。各基準の時刻表示・シーク・幅/高さ/強度の手動調整
+class _StylePointList extends StatelessWidget {
+  final List<StylePoint> points;
+  final Duration currentTime;
+  final ValueChanged<Duration>? onSeekTo;
+  final void Function(int index, Size size)? onSetSize;
+  final void Function(int index, double intensity)? onSetIntensity;
+
+  const _StylePointList({
+    required this.points,
+    required this.currentTime,
+    required this.onSeekTo,
+    required this.onSetSize,
+    required this.onSetIntensity,
+  });
+
+  static String _fmtTime(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    final f = (d.inMilliseconds % 1000) ~/ 100;
+    return '$m:${s.toString().padLeft(2, '0')}.$f';
+  }
+
+  int _activeIndex() {
+    for (int i = 0; i < points.length; i++) {
+      if ((points[i].time.inMilliseconds - currentTime.inMilliseconds)
+              .abs() <=
+          150) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  void _nudgeSize(int index, {double dw = 0, double dh = 0}) {
+    final s = points[index].size;
+    onSetSize?.call(index, Size(s.width + dw, s.height + dh));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _activeIndex();
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.bgTertiary.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+        border: Border.all(
+            color: AppTheme.borderColor.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        children: [
+          for (int i = 0; i < points.length; i++) ...[
+            if (i > 0)
+              Container(
+                height: 1,
+                color: AppTheme.borderColor.withValues(alpha: 0.25),
+              ),
+            _buildRow(context, i, isActive: i == active),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+            child: Text(
+              '時刻タップでシーク、± で調整（幅/高さは5ずつ、長押しで20ずつ）',
+              style: AppTheme.textCaption.copyWith(fontSize: 9),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRow(BuildContext context, int index,
+      {required bool isActive}) {
+    final point = points[index];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: isActive
+            ? AppTheme.warning.withValues(alpha: 0.1)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 時刻（タップでシーク）
+          GestureDetector(
+            onTap:
+                onSeekTo == null ? null : () => onSeekTo!(point.time),
+            behavior: HitTestBehavior.opaque,
+            child: Row(
+              children: [
+                Transform.rotate(
+                  angle: 0.7853981633974483,
+                  child: Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? AppTheme.warning
+                          : AppTheme.textMuted.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(1),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  _fmtTime(point.time),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight:
+                        isActive ? FontWeight.w700 : FontWeight.w600,
+                    color: isActive
+                        ? AppTheme.warning
+                        : AppTheme.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 3),
+          // 幅・高さ
+          Row(
+            children: [
+              _buildCluster(
+                label: '幅',
+                value: point.size.width,
+                onMinus: () => _nudgeSize(index, dw: -5),
+                onMinusLong: () => _nudgeSize(index, dw: -20),
+                onPlus: () => _nudgeSize(index, dw: 5),
+                onPlusLong: () => _nudgeSize(index, dw: 20),
+              ),
+              const Spacer(),
+              _buildCluster(
+                label: '高',
+                value: point.size.height,
+                onMinus: () => _nudgeSize(index, dh: -5),
+                onMinusLong: () => _nudgeSize(index, dh: -20),
+                onPlus: () => _nudgeSize(index, dh: 5),
+                onPlusLong: () => _nudgeSize(index, dh: 20),
+              ),
+              const Spacer(),
+              _buildCluster(
+                label: '強',
+                value: point.intensity,
+                onMinus: () =>
+                    onSetIntensity?.call(index, point.intensity - 2),
+                onMinusLong: () =>
+                    onSetIntensity?.call(index, point.intensity - 10),
+                onPlus: () =>
+                    onSetIntensity?.call(index, point.intensity + 2),
+                onPlusLong: () =>
+                    onSetIntensity?.call(index, point.intensity + 10),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCluster({
+    required String label,
+    required double value,
+    required VoidCallback onMinus,
+    required VoidCallback onMinusLong,
+    required VoidCallback onPlus,
+    required VoidCallback onPlusLong,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: AppTheme.textCaption.copyWith(fontSize: 9)),
+        const SizedBox(width: 3),
+        _NudgeButton(
+          icon: Icons.remove_rounded,
+          onTap: onMinus,
+          onLongPress: onMinusLong,
+        ),
+        Container(
+          width: 34,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          alignment: Alignment.center,
+          child: Text(
+            '${value.round()}',
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        _NudgeButton(
+          icon: Icons.add_rounded,
+          onTap: onPlus,
+          onLongPress: onPlusLong,
+        ),
+      ],
+    );
+  }
+}
+
 /// 経路点一覧の ± ボタン（タップ±1、長押し±10）
 class _NudgeButton extends StatelessWidget {
   final IconData icon;
@@ -2146,13 +2434,37 @@ class _RangeBar extends StatelessWidget {
     return null;
   }
 
+  /// バーが表示する時間窓。表示範囲が動画全体より十分短いときは
+  /// その範囲（+前後の余白）だけを拡大表示し、細かい操作をしやすくする
+  (double, double) _window() {
+    final total = totalDuration.inMilliseconds.toDouble();
+    final s = startTime.inMilliseconds.toDouble();
+    final e = endTime.inMilliseconds.toDouble();
+    final span = e - s;
+    // 範囲が全体の85%以上を占めるなら拡大しない（意味が薄いため）
+    if (span <= 0 || span >= total * 0.85) return (0.0, total);
+    // 前後に範囲の12%（最低300ms）の余白を足す
+    final pad = math.max(span * 0.12, 300.0);
+    final winStart = math.max(0.0, s - pad);
+    final winEnd = math.min(total, e + pad);
+    if (winEnd - winStart < 200) return (0.0, total);
+    return (winStart, winEnd);
+  }
+
   @override
   Widget build(BuildContext context) {
     final total = totalDuration.inMilliseconds.toDouble();
     if (total <= 0) return const SizedBox(height: 46);
-    final startPct = (startTime.inMilliseconds / total).clamp(0.0, 1.0);
-    final endPct = (endTime.inMilliseconds / total).clamp(0.0, 1.0);
-    final curPct = (currentTime.inMilliseconds / total).clamp(0.0, 1.0);
+    final (winStart, winEnd) = _window();
+    final winLen = winEnd - winStart;
+    final isZoomed = winLen < total;
+
+    double pct(double ms) =>
+        ((ms - winStart) / winLen).clamp(0.0, 1.0);
+
+    final startPct = pct(startTime.inMilliseconds.toDouble());
+    final endPct = pct(endTime.inMilliseconds.toDouble());
+    final curPct = pct(currentTime.inMilliseconds.toDouble());
 
     final activeKfIndex = _activeIndex(keyframeTimes);
     final activeStyleIndex = _activeIndex(styleTimes);
@@ -2178,9 +2490,10 @@ class _RangeBar extends StatelessWidget {
                           final box = context.findRenderObject() as RenderBox?;
                           if (box == null) return;
                           final local = box.globalToLocal(details.globalPosition);
-                          final pct = (local.dx / w).clamp(0.0, 1.0);
+                          final r = (local.dx / w).clamp(0.0, 1.0);
                           onSeekTo!(Duration(
-                              milliseconds: (pct * total).round()));
+                              milliseconds:
+                                  (winStart + r * winLen).round()));
                         },
                   child: Container(
                     height: 4,
@@ -2217,9 +2530,8 @@ class _RangeBar extends StatelessWidget {
               // 経路マーカー（丸、トラック上段）
               for (int i = 0; i < keyframeTimes.length; i++)
                 Positioned(
-                  left: ((keyframeTimes[i].inMilliseconds / total)
-                              .clamp(0.0, 1.0) *
-                          w) -
+                  left: pct(keyframeTimes[i].inMilliseconds.toDouble()) *
+                          w -
                       12,
                   top: 4,
                   width: 24,
@@ -2269,9 +2581,7 @@ class _RangeBar extends StatelessWidget {
               // 基準マーカー（ひし形、トラック下段）
               for (int i = 0; i < styleTimes.length; i++)
                 Positioned(
-                  left: ((styleTimes[i].inMilliseconds / total)
-                              .clamp(0.0, 1.0) *
-                          w) -
+                  left: pct(styleTimes[i].inMilliseconds.toDouble()) * w -
                       11,
                   top: 24,
                   width: 22,
@@ -2344,6 +2654,29 @@ class _RangeBar extends StatelessWidget {
                   ),
                 ),
               ),
+              // 拡大表示中であることの明示（全体表示ではない）
+              if (isZoomed)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: AppTheme.bgHover.withValues(alpha: 0.8),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        '範囲を拡大表示',
+                        style: AppTheme.textCaption.copyWith(
+                          fontSize: 8,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           );
         },

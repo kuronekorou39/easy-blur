@@ -98,14 +98,18 @@ class VideoExporter {
         };
       }).toList();
 
+      // 表示範囲は前後に安全マージンを足して渡す。境界ちょうどで
+      // 切ると数フレーム分だけモザイクが外れることがあるため
+      final marginMs = MosaicLayer.activeMargin.inMilliseconds;
       list.add({
         'type': l.type.name,
         'shape': l.shape.name,
         'inverted': l.inverted,
         'fillColor': l.fillColor,
         'barAngle': l.barAngle,
-        'startMs': l.startTime.inMilliseconds,
-        'endMs': l.endTime.inMilliseconds,
+        'startMs':
+            (l.startTime.inMilliseconds - marginMs).clamp(0, 1 << 62),
+        'endMs': l.endTime.inMilliseconds + marginMs,
         'keyframes': keyframes,
       });
     }
