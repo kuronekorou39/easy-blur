@@ -1609,6 +1609,7 @@ class _TimeRangeControl extends StatelessWidget {
                     currentTime: currentTime,
                     onSeekTo: onSeekTo,
                     onSetPosition: onSetPathPointPosition,
+                    onDelete: onDeleteKeyframe,
                   ),
                 )
               : const SizedBox(width: double.infinity, height: 0),
@@ -1668,6 +1669,7 @@ class _TimeRangeControl extends StatelessWidget {
                     onSeekTo: onSeekTo,
                     onSetSize: onSetStylePointSize,
                     onSetIntensity: onSetStylePointIntensity,
+                    onDelete: onDeleteStylePoint,
                   ),
                 )
               : const SizedBox(width: double.infinity, height: 0),
@@ -1836,12 +1838,14 @@ class _PathPointList extends StatelessWidget {
   final Duration currentTime;
   final ValueChanged<Duration>? onSeekTo;
   final void Function(int index, Offset position)? onSetPosition;
+  final ValueChanged<int>? onDelete;
 
   const _PathPointList({
     required this.points,
     required this.currentTime,
     required this.onSeekTo,
     required this.onSetPosition,
+    required this.onDelete,
   });
 
   static String _fmtTime(Duration d) {
@@ -1951,7 +1955,7 @@ class _PathPointList extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
             child: Text(
-              '時刻タップでシーク、± で1ずつ（長押しで10ずつ）、数値タップで直接入力',
+              '時刻タップでシーク、± で1ずつ（長押しで10ずつ）、数値タップで直接入力、ゴミ箱で削除',
               style: AppTheme.textCaption.copyWith(fontSize: 9),
             ),
           ),
@@ -2015,11 +2019,47 @@ class _PathPointList extends StatelessWidget {
           ),
           const Spacer(),
           _buildAxisCluster(context, index, isX: true),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           _buildAxisCluster(context, index, isX: false),
+          const SizedBox(width: 2),
+          _RowDeleteButton(
+            enabled: onDelete != null && points.length > 1,
+            onTap: () => _confirmDelete(context, index),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _confirmDelete(BuildContext context, int index) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.bgElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        ),
+        title: const Text('経路キーフレームを削除'),
+        content: Text(
+          '${_fmtTime(points[index].time)} の経路キーフレームを削除します。\n'
+          'モザイクの動きが変わります。',
+          style: AppTheme.textBody,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.danger),
+            child: const Text('削除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) onDelete?.call(index);
   }
 
   Widget _buildAxisCluster(BuildContext context, int index,
@@ -2076,6 +2116,7 @@ class _StylePointList extends StatelessWidget {
   final ValueChanged<Duration>? onSeekTo;
   final void Function(int index, Size size)? onSetSize;
   final void Function(int index, double intensity)? onSetIntensity;
+  final ValueChanged<int>? onDelete;
 
   const _StylePointList({
     required this.points,
@@ -2083,6 +2124,7 @@ class _StylePointList extends StatelessWidget {
     required this.onSeekTo,
     required this.onSetSize,
     required this.onSetIntensity,
+    required this.onDelete,
   });
 
   static String _fmtTime(Duration d) {
@@ -2108,6 +2150,37 @@ class _StylePointList extends StatelessWidget {
     onSetSize?.call(index, Size(s.width + dw, s.height + dh));
   }
 
+  Future<void> _confirmDelete(BuildContext context, int index) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.bgElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        ),
+        title: const Text('基準を削除'),
+        content: Text(
+          '${_fmtTime(points[index].time)} の基準を削除します。\n'
+          'サイズ・強度の変化が変わります。',
+          style: AppTheme.textBody,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.danger),
+            child: const Text('削除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) onDelete?.call(index);
+  }
+
   @override
   Widget build(BuildContext context) {
     final active = _activeIndex();
@@ -2131,7 +2204,7 @@ class _StylePointList extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
             child: Text(
-              '時刻タップでシーク、± で調整（幅/高さは5ずつ、長押しで20ずつ）',
+              '時刻タップでシーク、± で調整（幅/高さは5ずつ、長押しで20ずつ）、ゴミ箱で削除',
               style: AppTheme.textCaption.copyWith(fontSize: 9),
             ),
           ),
@@ -2154,41 +2227,56 @@ class _StylePointList extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 時刻（タップでシーク）
-          GestureDetector(
-            onTap:
-                onSeekTo == null ? null : () => onSeekTo!(point.time),
-            behavior: HitTestBehavior.opaque,
-            child: Row(
-              children: [
-                Transform.rotate(
-                  angle: 0.7853981633974483,
-                  child: Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: isActive
-                          ? AppTheme.warning
-                          : AppTheme.textMuted.withValues(alpha: 0.6),
-                      borderRadius: BorderRadius.circular(1),
-                    ),
+          // 時刻（タップでシーク）+ 削除
+          Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: onSeekTo == null
+                      ? null
+                      : () => onSeekTo!(point.time),
+                  behavior: HitTestBehavior.opaque,
+                  child: Row(
+                    children: [
+                      Transform.rotate(
+                        angle: 0.7853981633974483,
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: isActive
+                                ? AppTheme.warning
+                                : AppTheme.textMuted
+                                    .withValues(alpha: 0.6),
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _fmtTime(point.time),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: isActive
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          color: isActive
+                              ? AppTheme.warning
+                              : AppTheme.textSecondary,
+                          fontFeatures: const [
+                            FontFeature.tabularFigures()
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  _fmtTime(point.time),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight:
-                        isActive ? FontWeight.w700 : FontWeight.w600,
-                    color: isActive
-                        ? AppTheme.warning
-                        : AppTheme.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
+              ),
+              _RowDeleteButton(
+                enabled: onDelete != null && points.length > 1,
+                onTap: () => _confirmDelete(context, index),
+              ),
+            ],
           ),
           const SizedBox(height: 3),
           // 幅・高さ
@@ -2269,6 +2357,35 @@ class _StylePointList extends StatelessWidget {
           onLongPress: onPlusLong,
         ),
       ],
+    );
+  }
+}
+
+/// 一覧の行末に置く削除ボタン。点が1つだけのときは無効
+class _RowDeleteButton extends StatelessWidget {
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _RowDeleteButton({required this.enabled, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      behavior: HitTestBehavior.opaque,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.3,
+        child: Container(
+          width: 30,
+          height: 26,
+          alignment: Alignment.center,
+          child: Icon(
+            Icons.delete_outline_rounded,
+            size: 15,
+            color: enabled ? AppTheme.danger : AppTheme.textMuted,
+          ),
+        ),
+      ),
     );
   }
 }

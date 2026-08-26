@@ -407,11 +407,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
           ? _totalDuration
           : const Duration(days: 1);
       layer.addPathKeyframe(PathPoint(
-        time: _currentTime,
+        time: layer.startTime,
         position: Offset(_videoSize.width / 2, _videoSize.height / 2),
       ));
       layer.addStyleKeyframe(StylePoint(
-        time: _currentTime,
+        time: layer.startTime,
         size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
         intensity: 20,
       ));
@@ -428,6 +428,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       if (layer.startTime > layer.endTime) {
         layer.endTime = layer.startTime;
       }
+      _ensureBoundaryPoints(layer);
     });
     _scheduleSave();
   }
@@ -440,8 +441,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       if (layer.endTime < layer.startTime) {
         layer.startTime = layer.endTime;
       }
+      _ensureBoundaryPoints(layer);
     });
     _scheduleSave();
+  }
+
+  /// 表示範囲の開始・終了それぞれに経路と基準の点を用意する。
+  /// 端に点がないと、範囲外の遠い点との補間で境界の位置・サイズが
+  /// 意図しない値になるため
+  void _ensureBoundaryPoints(MosaicLayer layer) {
+    for (final t in [layer.startTime, layer.endTime]) {
+      _getOrCreatePathPointAt(layer, t);
+      _getOrCreateStylePointAt(layer, t, forceAtTime: true);
+    }
   }
 
   /// 現在時刻に経路キーフレームを追加（既にある場合は何もしない）
@@ -715,15 +727,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
 
   /// 現在時刻に対応する基準を取得または作成。
   /// 基準が1つだけのときは常にそれを編集する（レイヤー全体で共通の扱い）。
-  /// 基準を時間変化させたい場合はタイムタブから明示的に追加する
-  StylePoint _getOrCreateStylePointAt(MosaicLayer layer, Duration time) {
-    if (layer.styleKeyframes.length <= 1) {
-      if (layer.styleKeyframes.isEmpty) {
-        layer.addStyleKeyframe(StylePoint(
-          time: time,
-          size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
-        ));
-      }
+  /// 基準を時間変化させたい場合はタイムタブから明示的に追加する。
+  /// [forceAtTime] が true なら基準が1つでも指定時刻に点を用意する
+  StylePoint _getOrCreateStylePointAt(MosaicLayer layer, Duration time,
+      {bool forceAtTime = false}) {
+    if (layer.styleKeyframes.isEmpty) {
+      final created = StylePoint(
+        time: time,
+        size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
+      );
+      layer.addStyleKeyframe(created);
+      return created;
+    }
+    if (layer.styleKeyframes.length == 1 && !forceAtTime) {
       return layer.styleKeyframes.first;
     }
     const toleranceMs = 200;
