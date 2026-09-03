@@ -31,6 +31,10 @@ class MosaicEffectLayer extends StatelessWidget {
   /// bars エフェクト用、ストライプ角度（ラジアン）
   final double barAngle;
 
+  /// キャンバス座標と動画座標の比率（キャンバスpx / 動画px）。
+  /// ピクセレートのブロックサイズを出力と一致させるために使う
+  final double mediaScale;
+
   const MosaicEffectLayer({
     super.key,
     required this.canvasRect,
@@ -41,6 +45,7 @@ class MosaicEffectLayer extends StatelessWidget {
     this.fillColor = 0xFF000000,
     this.rotation = 0,
     this.barAngle = 0,
+    this.mediaScale = 1.0,
   });
 
   @override
@@ -93,17 +98,20 @@ class MosaicEffectLayer extends StatelessWidget {
 
       case MosaicType.pixelate:
         // ピクセレートは Flutter 標準では量子化シェーダーがないため、
-        // 強いブラー + 格子線パターンの2段で疑似再現。
-        // 出力(OpenGL)のニアレストサンプリング結果とは完全同一ではないが、
-        // ブロック感と同等の視認性を確保。
-        final blockSize = intensity.clamp(4.0, 50.0);
+        // ブラー + 格子線パターンの2段で疑似再現。
+        // 出力(OpenGL)は「ブロック = intensity * 0.5 動画ピクセル」で
+        // 量子化するので、同じサイズをキャンバス座標に換算して使い、
+        // ブラーはブロック内平均に相当する強さに抑えて出力との
+        // 見た目の乖離（粗さの印象差）を小さくする
+        final blockCanvas =
+            math.max(2.0, intensity * 0.5) * mediaScale;
         return Stack(
           children: [
             Positioned.fill(
               child: BackdropFilter(
                 filter: ImageFilter.blur(
-                  sigmaX: intensity * 1.2,
-                  sigmaY: intensity * 1.2,
+                  sigmaX: blockCanvas * 0.5,
+                  sigmaY: blockCanvas * 0.5,
                   tileMode: TileMode.clamp,
                 ),
                 child: const SizedBox.expand(),
@@ -111,7 +119,7 @@ class MosaicEffectLayer extends StatelessWidget {
             ),
             Positioned.fill(
               child: CustomPaint(
-                painter: _PixelateGridPainter(blockSize: blockSize),
+                painter: _PixelateGridPainter(blockSize: blockCanvas),
               ),
             ),
           ],

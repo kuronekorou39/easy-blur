@@ -79,6 +79,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   // 出力プレビュー（モザイク適用済みのまま再生）表示中か
   bool _showingPreview = false;
 
+  // レイヤーのジェスチャ操作状態。
+  // ドラッグ中は経路の記録インジケータを表示し、2本指の回転・拡縮では
+  // ジェスチャ開始時点の値を基準に絶対量を適用する
+  bool _draggingLayer = false;
+  int _gesturePointerCount = 0;
+  int _lastGesturePointerCount = 0;
+  double? _gestureBaseRotation;
+  Size? _gestureBaseSize;
+
+  // 一時通知（キーフレームの自動生成などを控えめに知らせるトースト）
+  String? _toast;
+  Timer? _toastTimer;
+
   @override
   void initState() {
     super.initState();
@@ -197,8 +210,26 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     _historyPushTimer?.cancel();
     _positionTimer?.cancel();
     _playLoadingTimeout?.cancel();
+    _toastTimer?.cancel();
     _videoController?.dispose();
     super.dispose();
+  }
+
+  /// 画面上部に短時間だけメッセージを出す（スナックバーより控えめ。
+  /// ボトムシート操作中でも指と重ならない位置に表示される）
+  void _showToast(String message) {
+    _toastTimer?.cancel();
+    setState(() => _toast = message);
+    _toastTimer = Timer(const Duration(milliseconds: 2000), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
+  static String _fmtTime(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    final f = (d.inMilliseconds % 1000) ~/ 100;
+    return '$m:${s.toString().padLeft(2, '0')}.$f';
   }
 
   void _scheduleSave() {
@@ -462,7 +493,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     final layer = _project.layers[layerIndex];
     if (layer.pathKeyframes.isEmpty) return;
     // 既に近い時刻にキーフレームがあれば何もしない
-    const toleranceMs = 100;
+    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
     for (final kf in layer.pathKeyframes) {
       if ((kf.time.inMilliseconds - _currentTime.inMilliseconds).abs() <=
           toleranceMs) {
@@ -498,7 +529,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
     final layer = _project.layers[layerIndex];
     if (layer.pathKeyframes.length <= 1) return;
-    const toleranceMs = 150;
+    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
     for (int i = 0; i < layer.pathKeyframes.length; i++) {
       if ((layer.pathKeyframes[i].time.inMilliseconds -
                   _currentTime.inMilliseconds)
@@ -516,7 +547,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
     final layer = _project.layers[layerIndex];
     if (layer.styleKeyframes.isEmpty) return;
-    const toleranceMs = 100;
+    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
     for (final s in layer.styleKeyframes) {
       if ((s.time.inMilliseconds - _currentTime.inMilliseconds).abs() <=
           toleranceMs) {
@@ -554,7 +585,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
     final layer = _project.layers[layerIndex];
     if (layer.styleKeyframes.length <= 1) return;
-    const toleranceMs = 150;
+    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
     for (int i = 0; i < layer.styleKeyframes.length; i++) {
       if ((layer.styleKeyframes[i].time.inMilliseconds -
                   _currentTime.inMilliseconds)
@@ -656,7 +687,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     final layer = _project.selectedLayer;
     if (layer == null || layer.styleKeyframes.isEmpty) return;
     setState(() {
-      _getOrCreateStylePointAt(layer, _currentTime).intensity = value;
+      _styleForEdit(layer, _currentTime).intensity = value;
     });
     _scheduleSave();
   }
@@ -665,7 +696,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     final layer = _project.selectedLayer;
     if (layer == null || layer.styleKeyframes.isEmpty) return;
     setState(() {
-      _getOrCreateStylePointAt(layer, _currentTime).rotation = radians;
+      _styleForEdit(layer, _currentTime).rotation = radians;
     });
     _scheduleSave();
   }
@@ -708,12 +739,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   }
 
   /// 現在時刻に対応する経路キーフレームを取得または作成。
-  /// 許容幅は 60ms（≒30fpsで2フレーム）。以前は 200ms で、0.1倍速では
-  /// 実時間2秒分のドラッグが1点に潰れて経路が前倒しになり、
-  /// 等速再生でモザイクが顔より先行する原因になっていた。
-  /// 60ms なら 0.1秒送りでの位置修正とも干渉しない
+  /// 許容幅の根拠は [MosaicLayer.dragRecordTolerance] を参照
   PathPoint _getOrCreatePathPointAt(MosaicLayer layer, Duration time) {
-    const toleranceMs = 60;
+    final toleranceMs = MosaicLayer.dragRecordTolerance.inMilliseconds;
     for (final kf in layer.pathKeyframes) {
       if ((kf.time.inMilliseconds - time.inMilliseconds).abs() <=
           toleranceMs) {
@@ -742,7 +770,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     if (layer.styleKeyframes.length == 1 && !forceAtTime) {
       return layer.styleKeyframes.first;
     }
-    const toleranceMs = 200;
+    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
     for (final s in layer.styleKeyframes) {
       if ((s.time.inMilliseconds - time.inMilliseconds).abs() <=
           toleranceMs) {
@@ -760,12 +788,30 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     return newPoint;
   }
 
+  /// 見た目の編集（強度・回転・リサイズ）用に現在時刻の基準を取得する。
+  /// 基準が2つ以上あるレイヤーでは暗黙に新しい点が作られるため、
+  /// 意図しないキーフレーム化に気づけるよう作成時に通知する
+  StylePoint _styleForEdit(MosaicLayer layer, Duration time) {
+    final countBefore = layer.styleKeyframes.length;
+    final style = _getOrCreateStylePointAt(layer, time);
+    if (countBefore > 0 && layer.styleKeyframes.length > countBefore) {
+      _showToast('${_fmtTime(style.time)} に基準を追加');
+    }
+    return style;
+  }
+
   void _moveLayer(int index, Offset canvasDelta, double scale) {
     if (index < 0 || index >= _project.layers.length) return;
     final layer = _project.layers[index];
     if (layer.locked || layer.pathKeyframes.isEmpty) return;
     setState(() {
+      final countBefore = layer.pathKeyframes.length;
       final kf = _getOrCreatePathPointAt(layer, _currentTime);
+      // 停止中の移動で新しい時刻に点ができたときだけ知らせる。
+      // 再生しながらの記録は点が増え続けるため、記録インジケータに任せる
+      if (!_playing && layer.pathKeyframes.length > countBefore) {
+        _showToast('${_fmtTime(kf.time)} に経路点を追加');
+      }
       kf.position = Offset(
         (kf.position.dx + canvasDelta.dx / scale)
             .clamp(0, _videoSize.width),
@@ -774,6 +820,112 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       );
     });
     _scheduleSave();
+  }
+
+  // --- キャンバスのジェスチャ操作（1本指: 移動、2本指: 回転・拡縮） ---
+
+  void _onLayerGestureStart(int index) {
+    if (index < 0 || index >= _project.layers.length) return;
+    final layer = _project.layers[index];
+    if (layer.locked) return;
+    _captureGestureBase(layer);
+    _lastGesturePointerCount = 1;
+    setState(() {
+      _draggingLayer = true;
+      _gesturePointerCount = 1;
+    });
+  }
+
+  void _captureGestureBase(MosaicLayer layer) {
+    final state = layer.getStateAt(_currentTime);
+    _gestureBaseRotation = state.rotation;
+    _gestureBaseSize = state.size;
+  }
+
+  void _onLayerGestureEnd() {
+    _gestureBaseRotation = null;
+    _gestureBaseSize = null;
+    if (_draggingLayer || _gesturePointerCount != 0) {
+      setState(() {
+        _draggingLayer = false;
+        _gesturePointerCount = 0;
+      });
+    }
+  }
+
+  /// スケールジェスチャの更新。移動は指の本数によらず適用し、
+  /// 2本指のときは加えて回転・ピンチ拡縮を基準に反映する
+  void _transformLayer(int index, ScaleUpdateDetails details, double scale) {
+    if (index < 0 || index >= _project.layers.length) return;
+    final layer = _project.layers[index];
+    if (layer.locked || !layer.hasContent) return;
+
+    // 指の本数が変わると details.rotation / scale がリセットされるため、
+    // そのタイミングでレイヤー側の基準も取り直す
+    if (details.pointerCount != _lastGesturePointerCount) {
+      _captureGestureBase(layer);
+      _lastGesturePointerCount = details.pointerCount;
+    }
+    if (_gesturePointerCount != details.pointerCount) {
+      setState(() => _gesturePointerCount = details.pointerCount);
+    }
+
+    if (details.focalPointDelta != Offset.zero) {
+      _moveLayer(index, details.focalPointDelta, scale);
+    }
+
+    if (details.pointerCount >= 2) {
+      final baseRotation = _gestureBaseRotation;
+      final baseSize = _gestureBaseSize;
+      if (baseRotation == null || baseSize == null) return;
+      setState(() {
+        final style = _styleForEdit(layer, _currentTime);
+        var rotation = baseRotation + details.rotation;
+        // 水平・垂直の近くではスナップして戻しやすくする
+        const snapRad = 3 * math.pi / 180;
+        for (final target in [
+          -math.pi,
+          -math.pi / 2,
+          0.0,
+          math.pi / 2,
+          math.pi,
+        ]) {
+          if ((rotation - target).abs() < snapRad) {
+            rotation = target;
+            break;
+          }
+        }
+        style.rotation = rotation;
+        style.size = Size(
+          (baseSize.width * details.scale).clamp(20.0, _videoSize.width),
+          (baseSize.height * details.scale)
+              .clamp(20.0, _videoSize.height),
+        );
+      });
+      _scheduleSave();
+    }
+  }
+
+  /// 経路キーフレームを間引く（ドラッグ記録で増えた点の整理）。
+  /// 誤差の許容は動画長辺の0.5%（最低2px）。モザイクの追跡用途では
+  /// 見た目の動きに影響しない範囲
+  void _simplifyPath(int index) {
+    if (index < 0 || index >= _project.layers.length) return;
+    final layer = _project.layers[index];
+    if (layer.pathKeyframes.length <= 2) return;
+    final tolerance = math.max(
+        2.0, math.max(_videoSize.width, _videoSize.height) * 0.005);
+    final countBefore = layer.pathKeyframes.length;
+    int removed = 0;
+    setState(() {
+      removed = layer.simplifyPath(tolerance);
+    });
+    if (removed == 0) {
+      _showToast('間引ける経路点はありませんでした');
+      return;
+    }
+    _scheduleSave();
+    _showToast('経路を間引きました（$countBefore点 → ${layer.pathKeyframes.length}点）');
   }
 
   /// 指定した経路キーフレームを直接動かす（経路編集オーバーレイから）
@@ -878,7 +1030,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     }
 
     setState(() {
-      final style = _getOrCreateStylePointAt(layer, _currentTime);
+      final style = _styleForEdit(layer, _currentTime);
       // 中心固定なのでドラッグ量は2倍でサイズに反映（ハンドル追従）
       final newW = (style.size.width + imgDx * widthSign * 2)
           .clamp(20.0, _videoSize.width);
@@ -1056,6 +1208,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     final topInset = MediaQuery.of(context).padding.top;
     final topMargin = topInset + 60;
 
+    // 選択中レイヤーの表示範囲・キーフレームをシークバーに重ねて、
+    // シートを開かなくても時間方向の配置を俯瞰できるようにする
+    final selectedLayer = _project.selectedLayer;
     final playbackBar = CompactPlaybackBar(
       isPlaying: _playing,
       isLoading: _playLoading,
@@ -1069,6 +1224,18 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       onToggleMute: _toggleMute,
       onScrubStart: _onScrubStart,
       onScrubEnd: _onScrubEnd,
+      layerStart: selectedLayer?.startTime,
+      layerEnd: selectedLayer == null
+          ? null
+          : (selectedLayer.endTime > _totalDuration
+              ? _totalDuration
+              : selectedLayer.endTime),
+      pathTimes: selectedLayer?.pathKeyframes
+          .map((p) => p.time)
+          .toList(growable: false),
+      styleTimes: selectedLayer?.styleKeyframes
+          .map((s) => s.time)
+          .toList(growable: false),
     );
 
     final bottomSheet = EditorBottomSheet(
@@ -1097,6 +1264,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       onAddKeyframeAtCurrent: _addKeyframeAtCurrent,
       onDeleteKeyframeAtCurrent: _deleteKeyframeAtCurrent,
       onDeleteKeyframe: _deleteKeyframe,
+      onSimplifyPath: _simplifyPath,
       onAddStylePointAtCurrent: _addStylePointAtCurrent,
       onDeleteStylePointAtCurrent: _deleteStylePointAtCurrent,
       onDeleteStylePoint: _deleteStylePoint,
@@ -1161,6 +1329,34 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
             onAnchorChanged: (a) => setState(() => _anchor = a),
           ),
         ),
+        // 操作中インジケータ・一時通知（モード切替ボタンの下）
+        Positioned(
+          top: topInset + 102,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Column(
+              children: [
+                if (_draggingLayer && selectedLayer != null)
+                  _StatusBadge(
+                    dotColor: _gesturePointerCount >= 2
+                        ? AppTheme.accentBright
+                        : AppTheme.danger,
+                    label: _gesturePointerCount >= 2
+                        ? 'サイズ・回転を調整中'
+                        : '経路を記録中 · ${selectedLayer.pathKeyframes.length}点',
+                  ),
+                if (_toast != null) ...[
+                  const SizedBox(height: 6),
+                  _StatusBadge(
+                    dotColor: AppTheme.accentBright,
+                    label: _toast!,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
         // 出力プレビューは全UIの最前面に重ねる
         if (_showingPreview && _videoController != null)
           VideoPreviewOverlay(
@@ -1216,12 +1412,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
           child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _deselectLayer,
-          onPanUpdate: (d) {
-            // 選択中レイヤーがあれば、矩形外ドラッグでも相対移動できる
+          // 選択中レイヤーがあれば、矩形外からでも移動（1本指）と
+          // 回転・拡縮（2本指）ができる
+          onScaleStart: (_) {
             final idx = _project.selectedLayerIndex;
             if (idx < 0) return;
-            _moveLayer(idx, d.delta, scale);
+            _onLayerGestureStart(idx);
           },
+          onScaleUpdate: (d) {
+            final idx = _project.selectedLayerIndex;
+            if (idx < 0) return;
+            _transformLayer(idx, d, scale);
+          },
+          onScaleEnd: (_) => _onLayerGestureEnd(),
           child: Stack(
             clipBehavior: Clip.hardEdge,
             children: [
@@ -1251,6 +1454,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                     rotation: _project.layers[i]
                         .getStateAt(_currentTime)
                         .rotation,
+                    mediaScale: scale,
                   ),
               if (!_saving)
                 for (int i = 0; i < _project.layers.length; i++)
@@ -1268,6 +1472,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                       onMove: (delta) => _moveLayer(i, delta, scale),
                       onResize: (delta, corner) =>
                           _resizeLayer(i, delta, corner, scale),
+                      onTransform: (d) => _transformLayer(i, d, scale),
+                      onGestureStart: () => _onLayerGestureStart(i),
+                      onGestureEnd: _onLayerGestureEnd,
                     ),
               // 選択中レイヤーの移動経路（前後の経路を表示・点をドラッグで修正）
               if (!_saving && _selectedPathLayer != null)
@@ -1333,6 +1540,52 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+/// キャンバス上部に出す小さなステータス表示（記録中・一時通知共用）
+class _StatusBadge extends StatelessWidget {
+  final Color dotColor;
+  final String label;
+
+  const _StatusBadge({required this.dotColor, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.15),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: dotColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              height: 1.3,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

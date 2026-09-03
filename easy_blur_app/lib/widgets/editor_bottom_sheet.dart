@@ -36,6 +36,7 @@ class EditorBottomSheet extends StatefulWidget {
   final ValueChanged<int>? onAddKeyframeAtCurrent;
   final ValueChanged<int>? onDeleteKeyframeAtCurrent;
   final void Function(int layerIndex, int keyframeIndex)? onDeleteKeyframe;
+  final ValueChanged<int>? onSimplifyPath;
   final ValueChanged<int>? onAddStylePointAtCurrent;
   final ValueChanged<int>? onDeleteStylePointAtCurrent;
   final void Function(int layerIndex, int styleIndex)? onDeleteStylePoint;
@@ -73,6 +74,7 @@ class EditorBottomSheet extends StatefulWidget {
     this.onAddKeyframeAtCurrent,
     this.onDeleteKeyframeAtCurrent,
     this.onDeleteKeyframe,
+    this.onSimplifyPath,
     this.onAddStylePointAtCurrent,
     this.onDeleteStylePointAtCurrent,
     this.onDeleteStylePoint,
@@ -191,6 +193,7 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
                           onDeleteKeyframeAtCurrent:
                               widget.onDeleteKeyframeAtCurrent,
                           onDeleteKeyframe: widget.onDeleteKeyframe,
+                          onSimplifyPath: widget.onSimplifyPath,
                           onAddStylePointAtCurrent:
                               widget.onAddStylePointAtCurrent,
                           onDeleteStylePointAtCurrent:

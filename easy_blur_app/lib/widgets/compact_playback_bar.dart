@@ -31,6 +31,13 @@ class CompactPlaybackBar extends StatefulWidget {
   final bool isMuted;
   final VoidCallback? onToggleMute;
 
+  /// 選択中レイヤーの俯瞰表示（表示範囲・経路点・基準をスライダー直上に
+  /// 重ねる）。pathTimes が null なら非表示
+  final Duration? layerStart;
+  final Duration? layerEnd;
+  final List<Duration>? pathTimes;
+  final List<Duration>? styleTimes;
+
   const CompactPlaybackBar({
     super.key,
     required this.isPlaying,
@@ -45,6 +52,10 @@ class CompactPlaybackBar extends StatefulWidget {
     this.onToggleMute,
     this.onScrubStart,
     this.onScrubEnd,
+    this.layerStart,
+    this.layerEnd,
+    this.pathTimes,
+    this.styleTimes,
   });
 
   @override
@@ -62,8 +73,9 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
   /// 出たときだけページ送りする（つまみが普通に左→右へ動く）
   double? _winStartMs;
 
-  /// 選択肢
+  /// 選択肢。33ms は 30fps 換算の約1フレーム
   static const List<int> _skipOptions = [
+    33,
     100,
     500,
     1000,
@@ -186,6 +198,7 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
       );
 
   static String _formatSkip(int ms) {
+    if (ms == 33) return '1コマ';
     if (ms < 1000) {
       final s = ms / 1000;
       return '${s.toStringAsFixed(1)}s';
@@ -261,32 +274,73 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: SliderTheme(
-                  data: SliderThemeData(
-                    activeTrackColor: AppTheme.accent,
-                    inactiveTrackColor: AppTheme.bgHover,
-                    thumbColor: AppTheme.accent,
-                    thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 6),
-                    trackHeight: 3,
-                    overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 14),
-                    overlayColor: AppTheme.accent.withValues(alpha: 0.15),
-                  ),
-                  child: Slider(
-                    value: progress,
-                    onChangeStart: (_) {
-                      widget.onScrubStart?.call();
-                    },
-                    onChanged: (v) {
-                      widget.onSeek(Duration(
-                          milliseconds:
-                              (winStartMs + v * winLenMs).round()));
-                    },
-                    onChangeEnd: (_) {
-                      widget.onScrubEnd?.call();
-                    },
-                  ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SliderTheme(
+                      data: SliderThemeData(
+                        activeTrackColor: AppTheme.accent,
+                        inactiveTrackColor: AppTheme.bgHover,
+                        thumbColor: AppTheme.accent,
+                        thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 6),
+                        trackHeight: 3,
+                        overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 14),
+                        overlayColor:
+                            AppTheme.accent.withValues(alpha: 0.15),
+                      ),
+                      child: Slider(
+                        value: progress,
+                        onChangeStart: (_) {
+                          widget.onScrubStart?.call();
+                        },
+                        onChanged: (v) {
+                          widget.onSeek(Duration(
+                              milliseconds:
+                                  (winStartMs + v * winLenMs).round()));
+                        },
+                        onChangeEnd: (_) {
+                          widget.onScrubEnd?.call();
+                        },
+                      ),
+                    ),
+                    // 選択中レイヤーの俯瞰（表示範囲の帯 + 経路点 + 基準）を
+                    // トラックの上の余白に重ねる。タッチはスライダーに透過
+                    if (widget.pathTimes != null)
+                      Positioned(
+                        // つまみ半径ぶんトラックが内側に寄るのに合わせる
+                        left: 6,
+                        right: 6,
+                        top: 4,
+                        height: 10,
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _LayerStripPainter(
+                              winStartMs: winStartMs,
+                              winLenMs: winLenMs,
+                              layerStartMs: widget.layerStart
+                                      ?.inMilliseconds
+                                      .toDouble() ??
+                                  0,
+                              layerEndMs: widget.layerEnd
+                                      ?.inMilliseconds
+                                      .toDouble() ??
+                                  totalMs,
+                              pathMs: [
+                                for (final t in widget.pathTimes!)
+                                  t.inMilliseconds.toDouble()
+                              ],
+                              styleMs: [
+                                for (final t in widget.styleTimes ??
+                                    const <Duration>[])
+                                  t.inMilliseconds.toDouble()
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
@@ -442,6 +496,75 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
     final f = ((d.inMilliseconds % 1000) / 100).floor();
     return '$m:${s.toString().padLeft(2, '0')}.$f';
   }
+}
+
+/// 選択中レイヤーの俯瞰ストリップ。
+/// 表示範囲を帯、経路点を丸（上寄り）、基準をひし形（下寄り）で描く。
+/// レイヤーパネルの範囲バーと同じ図法で、ズーム窓にも追従する
+class _LayerStripPainter extends CustomPainter {
+  final double winStartMs;
+  final double winLenMs;
+  final double layerStartMs;
+  final double layerEndMs;
+  final List<double> pathMs;
+  final List<double> styleMs;
+
+  _LayerStripPainter({
+    required this.winStartMs,
+    required this.winLenMs,
+    required this.layerStartMs,
+    required this.layerEndMs,
+    required this.pathMs,
+    required this.styleMs,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (winLenMs <= 0 || size.isEmpty) return;
+    double x(double ms) => ((ms - winStartMs) / winLenMs) * size.width;
+    bool inWindow(double ms) =>
+        ms >= winStartMs && ms <= winStartMs + winLenMs;
+    final cy = size.height / 2;
+
+    // 表示範囲の帯
+    final left = x(layerStartMs).clamp(0.0, size.width);
+    final right = x(layerEndMs).clamp(0.0, size.width);
+    if (right > left) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(left, cy - 1.5, right, cy + 1.5),
+          const Radius.circular(1.5),
+        ),
+        Paint()..color = AppTheme.accent.withValues(alpha: 0.45),
+      );
+    }
+
+    // 基準（ひし形、下寄り）
+    final stylePaint = Paint()..color = AppTheme.warning;
+    final styleY = size.height * 0.68;
+    for (final ms in styleMs) {
+      if (!inWindow(ms)) continue;
+      final cx = x(ms);
+      final diamond = Path()
+        ..moveTo(cx, styleY - 2.8)
+        ..lineTo(cx + 2.8, styleY)
+        ..lineTo(cx, styleY + 2.8)
+        ..lineTo(cx - 2.8, styleY)
+        ..close();
+      canvas.drawPath(diamond, stylePaint);
+    }
+
+    // 経路点（丸、上寄り）
+    final dotPaint = Paint()..color = AppTheme.accentBright;
+    final dotY = size.height * 0.32;
+    for (final ms in pathMs) {
+      if (!inWindow(ms)) continue;
+      canvas.drawCircle(Offset(x(ms), dotY), 2.0, dotPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LayerStripPainter old) => true;
 }
 
 /// ミュート切替ボタン。ミュート中はアクセント表示

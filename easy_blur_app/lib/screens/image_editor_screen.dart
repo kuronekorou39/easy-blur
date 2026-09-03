@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
@@ -33,6 +34,11 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
 
   final ProjectHistory _history = ProjectHistory();
   Timer? _historyPushTimer;
+
+  // 2本指ジェスチャ（回転・ピンチ拡縮）の基準値
+  int _lastGesturePointerCount = 0;
+  double? _gestureBaseRotation;
+  Size? _gestureBaseSize;
 
   @override
   void initState() {
@@ -278,6 +284,78 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
       );
     });
     _scheduleSave();
+  }
+
+  // --- 2本指ジェスチャ（回転・ピンチ拡縮） ---
+
+  void _onLayerGestureStart(int index) {
+    if (index < 0 || index >= _project.layers.length) return;
+    _captureGestureBase(_project.layers[index]);
+    _lastGesturePointerCount = 1;
+  }
+
+  void _captureGestureBase(MosaicLayer layer) {
+    final state = layer.getStateAt(Duration.zero);
+    _gestureBaseRotation = state.rotation;
+    _gestureBaseSize = state.size;
+  }
+
+  void _onLayerGestureEnd() {
+    _gestureBaseRotation = null;
+    _gestureBaseSize = null;
+    _lastGesturePointerCount = 0;
+  }
+
+  /// スケールジェスチャの更新。移動は指の本数によらず適用し、
+  /// 2本指のときは加えて回転・ピンチ拡縮を基準に反映する
+  void _transformLayer(
+      int index, ScaleUpdateDetails details, double scale) {
+    if (index < 0 || index >= _project.layers.length) return;
+    final layer = _project.layers[index];
+    if (layer.locked || !layer.hasContent) return;
+
+    // 指の本数が変わると details.rotation / scale がリセットされるため、
+    // そのタイミングでレイヤー側の基準も取り直す
+    if (details.pointerCount != _lastGesturePointerCount) {
+      _captureGestureBase(layer);
+      _lastGesturePointerCount = details.pointerCount;
+    }
+
+    if (details.focalPointDelta != Offset.zero) {
+      _moveLayer(index, details.focalPointDelta, scale);
+    }
+
+    if (details.pointerCount >= 2) {
+      final baseRotation = _gestureBaseRotation;
+      final baseSize = _gestureBaseSize;
+      if (baseRotation == null || baseSize == null) return;
+      setState(() {
+        final style = layer.styleKeyframes.first;
+        var rotation = baseRotation + details.rotation;
+        // 水平・垂直の近くではスナップして戻しやすくする
+        const snapRad = 3 * math.pi / 180;
+        for (final target in [
+          -math.pi,
+          -math.pi / 2,
+          0.0,
+          math.pi / 2,
+          math.pi,
+        ]) {
+          if ((rotation - target).abs() < snapRad) {
+            rotation = target;
+            break;
+          }
+        }
+        style.rotation = rotation;
+        style.size = Size(
+          (baseSize.width * details.scale)
+              .clamp(20.0, _imageSize.width),
+          (baseSize.height * details.scale)
+              .clamp(20.0, _imageSize.height),
+        );
+      });
+      _scheduleSave();
+    }
   }
 
   void _resizeLayer(int index, Offset canvasDelta, HandleCorner corner,
@@ -550,12 +628,19 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _deselectLayer, // 画像の空白領域タップで選択解除
-          // 選択中レイヤーがあれば、矩形外ドラッグでも相対移動できる
-          onPanUpdate: (d) {
+          // 選択中レイヤーがあれば、矩形外からでも移動（1本指）と
+          // 回転・拡縮（2本指）ができる
+          onScaleStart: (_) {
             final idx = _project.selectedLayerIndex;
             if (idx < 0) return;
-            _moveLayer(idx, d.delta, scale);
+            _onLayerGestureStart(idx);
           },
+          onScaleUpdate: (d) {
+            final idx = _project.selectedLayerIndex;
+            if (idx < 0) return;
+            _transformLayer(idx, d, scale);
+          },
+          onScaleEnd: (_) => _onLayerGestureEnd(),
           child: Stack(
             clipBehavior: Clip.hardEdge,
             children: [
@@ -592,6 +677,9 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
                     onMove: (delta) => _moveLayer(i, delta, scale),
                     onResize: (delta, corner) =>
                         _resizeLayer(i, delta, corner, scale),
+                    onTransform: (d) => _transformLayer(i, d, scale),
+                    onGestureStart: () => _onLayerGestureStart(i),
+                    onGestureEnd: _onLayerGestureEnd,
                   ),
             ],
           ),

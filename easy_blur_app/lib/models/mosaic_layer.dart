@@ -143,6 +143,17 @@ class MosaicLayer {
   /// 前後を少し広めに覆うことでそれを防ぐ
   static const Duration activeMargin = Duration(milliseconds: 100);
 
+  /// UI 操作で「現在時刻にその点がある」とみなす時間の許容誤差。
+  /// 追加・削除ボタンの活性判定、一覧・バーの強調表示、編集時の
+  /// 既存点へのマージ判定で共通に使い、表示と操作の判定がずれないようにする
+  static const Duration pointMatchTolerance = Duration(milliseconds: 150);
+
+  /// キャンバスのドラッグ記録で経路点を新規作成する時間間隔。
+  /// 大きすぎると低速再生時のドラッグが1点に潰れて経路が前倒しになる
+  /// （0.1倍速では実時間の1/10しか進まないため）。60ms なら
+  /// 0.1秒送りでの位置修正とも干渉しない
+  static const Duration dragRecordTolerance = Duration(milliseconds: 60);
+
   /// 指定時刻でレイヤーがアクティブ（表示対象）かどうか。
   /// [activeMargin] のぶん前後に広げて判定する
   bool isActiveAt(Duration time) {
@@ -222,6 +233,54 @@ class MosaicLayer {
   void removePathKeyframeAt(int index) {
     if (index >= 0 && index < pathKeyframes.length) {
       pathKeyframes.removeAt(index);
+    }
+  }
+
+  /// 経路キーフレームを間引く。描画は時刻に対する線形補間なので、
+  /// 「その時刻での両端補間位置」からのずれが [tolerance]（動画ピクセル）
+  /// 以下の点は、削除しても見た目の動きがほぼ変わらない。
+  /// Douglas-Peucker 法の時間同期版で残す点を選び、削除した数を返す
+  int simplifyPath(double tolerance) {
+    if (pathKeyframes.length <= 2) return 0;
+    final keep = List<bool>.filled(pathKeyframes.length, false);
+    keep[0] = true;
+    keep[pathKeyframes.length - 1] = true;
+    _markKeepPoints(0, pathKeyframes.length - 1, tolerance, keep);
+    final before = pathKeyframes.length;
+    final kept = <PathPoint>[
+      for (int i = 0; i < pathKeyframes.length; i++)
+        if (keep[i]) pathKeyframes[i],
+    ];
+    pathKeyframes
+      ..clear()
+      ..addAll(kept);
+    return before - pathKeyframes.length;
+  }
+
+  void _markKeepPoints(
+      int start, int end, double tolerance, List<bool> keep) {
+    if (end - start < 2) return;
+    final a = pathKeyframes[start];
+    final b = pathKeyframes[end];
+    final spanMs = (b.time - a.time).inMilliseconds;
+    double maxError = -1;
+    int maxIndex = -1;
+    for (int i = start + 1; i < end; i++) {
+      final p = pathKeyframes[i];
+      final t = spanMs == 0
+          ? 0.0
+          : (p.time - a.time).inMilliseconds / spanMs;
+      final expected = Offset.lerp(a.position, b.position, t)!;
+      final error = (p.position - expected).distance;
+      if (error > maxError) {
+        maxError = error;
+        maxIndex = i;
+      }
+    }
+    if (maxIndex >= 0 && maxError > tolerance) {
+      keep[maxIndex] = true;
+      _markKeepPoints(start, maxIndex, tolerance, keep);
+      _markKeepPoints(maxIndex, end, tolerance, keep);
     }
   }
 

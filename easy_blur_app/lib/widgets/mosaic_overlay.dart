@@ -18,6 +18,13 @@ class MosaicOverlay extends StatelessWidget {
   /// キャンバス座標での拡縮デルタ
   final void Function(Offset delta, HandleCorner corner) onResize;
 
+  /// 2本指ジェスチャ（回転・ピンチ拡縮）。未指定なら1本指の移動のみ
+  final void Function(ScaleUpdateDetails details)? onTransform;
+
+  /// 移動・変形ジェスチャの開始/終了（記録インジケータ表示などに使う）
+  final VoidCallback? onGestureStart;
+  final VoidCallback? onGestureEnd;
+
   const MosaicOverlay({
     super.key,
     required this.layer,
@@ -26,6 +33,9 @@ class MosaicOverlay extends StatelessWidget {
     required this.onTap,
     required this.onMove,
     required this.onResize,
+    this.onTransform,
+    this.onGestureStart,
+    this.onGestureEnd,
   });
 
   bool get _locked => layer.locked;
@@ -55,10 +65,20 @@ class MosaicOverlay extends StatelessWidget {
               child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onTap,
-              onPanUpdate: (d) {
+              // Pan ではなく Scale で受けることで、1本指の移動に加えて
+              // 2本指の回転・ピンチ拡縮も同じ領域で扱える
+              onScaleStart: (_) {
                 if (!isSelected) onTap();
-                onMove(d.delta);
+                onGestureStart?.call();
               },
+              onScaleUpdate: (d) {
+                if (d.pointerCount >= 2) {
+                  onTransform?.call(d);
+                } else {
+                  onMove(d.focalPointDelta);
+                }
+              },
+              onScaleEnd: (_) => onGestureEnd?.call(),
               child: IgnorePointer(
                 child: AnimatedContainer(
                   duration: AppTheme.animFast,

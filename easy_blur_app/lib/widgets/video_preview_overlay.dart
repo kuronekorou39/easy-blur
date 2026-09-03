@@ -197,6 +197,7 @@ class VideoPreviewOverlay extends StatelessWidget {
       barAngle: layer.barAngle,
       intensity: state.intensity,
       rotation: state.rotation,
+      mediaScale: scale,
     );
   }
 }

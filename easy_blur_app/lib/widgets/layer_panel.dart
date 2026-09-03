@@ -34,6 +34,7 @@ class LayerPanel extends StatefulWidget {
   final ValueChanged<int>? onAddKeyframeAtCurrent;
   final ValueChanged<int>? onDeleteKeyframeAtCurrent;
   final void Function(int layerIndex, int keyframeIndex)? onDeleteKeyframe;
+  final ValueChanged<int>? onSimplifyPath;
   final ValueChanged<int>? onAddStylePointAtCurrent;
   final ValueChanged<int>? onDeleteStylePointAtCurrent;
   final void Function(int layerIndex, int styleIndex)? onDeleteStylePoint;
@@ -70,6 +71,7 @@ class LayerPanel extends StatefulWidget {
     this.onAddKeyframeAtCurrent,
     this.onDeleteKeyframeAtCurrent,
     this.onDeleteKeyframe,
+    this.onSimplifyPath,
     this.onAddStylePointAtCurrent,
     this.onDeleteStylePointAtCurrent,
     this.onDeleteStylePoint,
@@ -320,6 +322,9 @@ class _LayerPanelState extends State<LayerPanel> {
             onDeleteKeyframe: widget.onDeleteKeyframe == null
                 ? null
                 : (kfIndex) => widget.onDeleteKeyframe!(index, kfIndex),
+            onSimplifyPath: widget.onSimplifyPath == null
+                ? null
+                : () => widget.onSimplifyPath!(index),
             onAddStylePointAtCurrent:
                 widget.onAddStylePointAtCurrent == null
                     ? null
@@ -386,6 +391,7 @@ class _LayerTile extends StatelessWidget {
   final VoidCallback? onAddKeyframeAtCurrent;
   final VoidCallback? onDeleteKeyframeAtCurrent;
   final ValueChanged<int>? onDeleteKeyframe;
+  final VoidCallback? onSimplifyPath;
   final VoidCallback? onAddStylePointAtCurrent;
   final VoidCallback? onDeleteStylePointAtCurrent;
   final ValueChanged<int>? onDeleteStylePoint;
@@ -428,6 +434,7 @@ class _LayerTile extends StatelessWidget {
     this.onAddKeyframeAtCurrent,
     this.onDeleteKeyframeAtCurrent,
     this.onDeleteKeyframe,
+    this.onSimplifyPath,
     this.onAddStylePointAtCurrent,
     this.onDeleteStylePointAtCurrent,
     this.onDeleteStylePoint,
@@ -1024,6 +1031,7 @@ class _LayerTile extends StatelessWidget {
               onAddKeyframeAtCurrent: onAddKeyframeAtCurrent,
               onDeleteKeyframeAtCurrent: onDeleteKeyframeAtCurrent,
               onDeleteKeyframe: onDeleteKeyframe,
+              onSimplifyPath: onSimplifyPath,
               onAddStylePointAtCurrent: onAddStylePointAtCurrent,
               onDeleteStylePointAtCurrent: onDeleteStylePointAtCurrent,
               onDeleteStylePoint: onDeleteStylePoint,
@@ -1437,6 +1445,7 @@ class _TimeRangeControl extends StatelessWidget {
   final VoidCallback? onAddKeyframeAtCurrent;
   final VoidCallback? onDeleteKeyframeAtCurrent;
   final ValueChanged<int>? onDeleteKeyframe;
+  final VoidCallback? onSimplifyPath;
   final VoidCallback? onAddStylePointAtCurrent;
   final VoidCallback? onDeleteStylePointAtCurrent;
   final ValueChanged<int>? onDeleteStylePoint;
@@ -1464,6 +1473,7 @@ class _TimeRangeControl extends StatelessWidget {
     required this.onAddKeyframeAtCurrent,
     required this.onDeleteKeyframeAtCurrent,
     required this.onDeleteKeyframe,
+    this.onSimplifyPath,
     required this.onAddStylePointAtCurrent,
     required this.onDeleteStylePointAtCurrent,
     required this.onDeleteStylePoint,
@@ -1472,7 +1482,7 @@ class _TimeRangeControl extends StatelessWidget {
 
   /// 現在時刻に一致する時刻があるかチェック（インデックスを返す、なければ-1）
   int _findAtCurrent(List<Duration> times) {
-    const toleranceMs = 150;
+    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
     for (int i = 0; i < times.length; i++) {
       if ((times[i].inMilliseconds - currentTime.inMilliseconds).abs() <=
           toleranceMs) {
@@ -1592,6 +1602,18 @@ class _TimeRangeControl extends StatelessWidget {
                     keyframeTimes.length > 1 &&
                     onDeleteKeyframeAtCurrent != null,
                 onTap: onDeleteKeyframeAtCurrent,
+              ),
+            ),
+            const SizedBox(width: 6),
+            // ドラッグ記録で増えた点を、動きを保ったまま減らす
+            Expanded(
+              child: _KeyframeActionButton(
+                icon: Icons.compress_rounded,
+                label: '間引く',
+                accent: true,
+                enabled:
+                    keyframeTimes.length > 2 && onSimplifyPath != null,
+                onTap: onSimplifyPath,
               ),
             ),
           ],
@@ -1855,12 +1877,12 @@ class _PathPointList extends StatelessWidget {
     return '$m:${s.toString().padLeft(2, '0')}.$f';
   }
 
-  /// 現在時刻に最も近い点（150ms以内）を強調表示する
+  /// 現在時刻に一致するとみなせる点を強調表示する
   int _activeIndex() {
     for (int i = 0; i < points.length; i++) {
       if ((points[i].time.inMilliseconds - currentTime.inMilliseconds)
               .abs() <=
-          150) {
+          MosaicLayer.pointMatchTolerance.inMilliseconds) {
         return i;
       }
     }
@@ -2138,7 +2160,7 @@ class _StylePointList extends StatelessWidget {
     for (int i = 0; i < points.length; i++) {
       if ((points[i].time.inMilliseconds - currentTime.inMilliseconds)
               .abs() <=
-          150) {
+          MosaicLayer.pointMatchTolerance.inMilliseconds) {
         return i;
       }
     }
@@ -2540,11 +2562,11 @@ class _RangeBar extends StatelessWidget {
     }
   }
 
-  /// 現在時刻と一致（200ms誤差内）する時刻のインデックス
+  /// 現在時刻と一致するとみなせる時刻のインデックス
   int? _activeIndex(List<Duration> times) {
     for (int i = 0; i < times.length; i++) {
-      if ((times[i].inMilliseconds - currentTime.inMilliseconds).abs() <
-          200) {
+      if ((times[i].inMilliseconds - currentTime.inMilliseconds).abs() <=
+          MosaicLayer.pointMatchTolerance.inMilliseconds) {
         return i;
       }
     }
