@@ -230,10 +230,25 @@ class MosaicLayer {
     pathKeyframes.sort((a, b) => a.time.compareTo(b.time));
   }
 
-  void removePathKeyframeAt(int index) {
-    if (index >= 0 && index < pathKeyframes.length) {
-      pathKeyframes.removeAt(index);
-    }
+  /// 動き（位置の時間変化）を記録済みか
+  bool get hasMotion => pathKeyframes.length > 1;
+
+  /// [time] より後の動きを消す。以降は [time] の位置で止まる
+  void clearMotionAfter(Duration time) {
+    if (pathKeyframes.isEmpty) return;
+    final position = positionAt(time);
+    pathKeyframes
+      ..removeWhere((p) => p.time >= time)
+      ..add(PathPoint(time: time, position: position));
+  }
+
+  /// 動きをすべて消し、[time] 時点の位置で固定する
+  void clearMotion(Duration time) {
+    if (pathKeyframes.isEmpty) return;
+    final position = positionAt(time);
+    pathKeyframes
+      ..clear()
+      ..add(PathPoint(time: time, position: position));
   }
 
   /// 経路キーフレームを間引く。描画は時刻に対する線形補間なので、
@@ -289,12 +304,6 @@ class MosaicLayer {
     styleKeyframes.sort((a, b) => a.time.compareTo(b.time));
   }
 
-  void removeStyleKeyframeAt(int index) {
-    if (index >= 0 && index < styleKeyframes.length) {
-      styleKeyframes.removeAt(index);
-    }
-  }
-
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -348,17 +357,10 @@ class MosaicLayer {
           .toList();
       path = legacy.map(PathPoint.fromJson).toList();
       styles = legacy.map(StylePoint.fromJson).toList();
-      // 旧仕様ではサイズ・強度が全キーフレーム共通のことが多いため、
-      // 全て同一値なら基準1つに集約する（描画結果は変わらない）
-      if (styles.length > 1) {
-        final first = styles.first;
-        final uniform = styles.every((s) =>
-            s.size == first.size &&
-            s.rotation == first.rotation &&
-            s.intensity == first.intensity);
-        if (uniform) styles = [first];
-      }
     }
+    // 見た目（サイズ・回転・強度）はレイヤーごとに1つ。時間変化を
+    // 持っていた旧データは先頭の基準に集約する
+    if (styles.length > 1) styles = [styles.first];
 
     return MosaicLayer(
       id: json['id'] as String,

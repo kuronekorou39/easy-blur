@@ -33,19 +33,8 @@ class EditorBottomSheet extends StatefulWidget {
   final ValueChanged<int>? onSetStart;
   final ValueChanged<int>? onSetEnd;
   final ValueChanged<Duration>? onSeekTo;
-  final ValueChanged<int>? onAddKeyframeAtCurrent;
-  final ValueChanged<int>? onDeleteKeyframeAtCurrent;
-  final void Function(int layerIndex, int keyframeIndex)? onDeleteKeyframe;
-  final ValueChanged<int>? onSimplifyPath;
-  final ValueChanged<int>? onAddStylePointAtCurrent;
-  final ValueChanged<int>? onDeleteStylePointAtCurrent;
-  final void Function(int layerIndex, int styleIndex)? onDeleteStylePoint;
-  final void Function(int layerIndex, int pointIndex, Offset position)?
-      onSetPathPointPosition;
-  final void Function(int layerIndex, int styleIndex, Size size)?
-      onSetStylePointSize;
-  final void Function(int layerIndex, int styleIndex, double intensity)?
-      onSetStylePointIntensity;
+  final ValueChanged<int>? onClearMotionAfter;
+  final ValueChanged<int>? onClearMotion;
 
   const EditorBottomSheet({
     super.key,
@@ -71,16 +60,8 @@ class EditorBottomSheet extends StatefulWidget {
     this.onSetStart,
     this.onSetEnd,
     this.onSeekTo,
-    this.onAddKeyframeAtCurrent,
-    this.onDeleteKeyframeAtCurrent,
-    this.onDeleteKeyframe,
-    this.onSimplifyPath,
-    this.onAddStylePointAtCurrent,
-    this.onDeleteStylePointAtCurrent,
-    this.onDeleteStylePoint,
-    this.onSetPathPointPosition,
-    this.onSetStylePointSize,
-    this.onSetStylePointIntensity,
+    this.onClearMotionAfter,
+    this.onClearMotion,
   });
 
   @override
@@ -188,23 +169,8 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
                           onSetStart: widget.onSetStart,
                           onSetEnd: widget.onSetEnd,
                           onSeekTo: widget.onSeekTo,
-                          onAddKeyframeAtCurrent:
-                              widget.onAddKeyframeAtCurrent,
-                          onDeleteKeyframeAtCurrent:
-                              widget.onDeleteKeyframeAtCurrent,
-                          onDeleteKeyframe: widget.onDeleteKeyframe,
-                          onSimplifyPath: widget.onSimplifyPath,
-                          onAddStylePointAtCurrent:
-                              widget.onAddStylePointAtCurrent,
-                          onDeleteStylePointAtCurrent:
-                              widget.onDeleteStylePointAtCurrent,
-                          onDeleteStylePoint: widget.onDeleteStylePoint,
-                          onSetPathPointPosition:
-                              widget.onSetPathPointPosition,
-                          onSetStylePointSize:
-                              widget.onSetStylePointSize,
-                          onSetStylePointIntensity:
-                              widget.onSetStylePointIntensity,
+                          onClearMotionAfter: widget.onClearMotionAfter,
+                          onClearMotion: widget.onClearMotion,
                         ),
                       ),
                     SizedBox(height: bottomInset > 0 ? bottomInset : 0),

@@ -15,7 +15,7 @@ import '../widgets/editor_bottom_sheet.dart';
 import '../widgets/floating_action_button_row.dart';
 import '../widgets/mosaic_effect_layer.dart';
 import '../widgets/mosaic_overlay.dart';
-import '../widgets/path_edit_overlay.dart';
+import '../widgets/path_overlay.dart';
 import '../widgets/video_preview_overlay.dart';
 import '../widgets/view_mode_toggle.dart';
 
@@ -583,126 +583,34 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     _scheduleSave();
   }
 
-  /// 表示範囲の開始・終了それぞれに経路と基準の点を用意する。
-  /// 端に点がないと、範囲外の遠い点との補間で境界の位置・サイズが
+  /// 動きを記録済みのレイヤーでは、表示範囲の開始・終了に経路点を用意する。
+  /// 端に点がないと、範囲外の遠い点との補間で境界の位置が
   /// 意図しない値になるため
   void _ensureBoundaryPoints(MosaicLayer layer) {
+    if (!layer.hasMotion) return;
     for (final t in [layer.startTime, layer.endTime]) {
       _getOrCreatePathPointAt(layer, t);
-      // 基準が1つだけのレイヤーは全時刻で共通なので、点は増えない
-      _getOrCreateStylePointAt(layer, t);
     }
   }
 
-  /// 現在時刻に経路キーフレームを追加（既にある場合は何もしない）
-  void _addKeyframeAtCurrent(int layerIndex) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.pathKeyframes.isEmpty) return;
-    // 既に近い時刻にキーフレームがあれば何もしない
-    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
-    for (final kf in layer.pathKeyframes) {
-      if ((kf.time.inMilliseconds - _currentTime.inMilliseconds).abs() <=
-          toleranceMs) {
-        return;
-      }
-    }
-    setState(() {
-      layer.addPathKeyframe(PathPoint(
-        time: _currentTime,
-        position: layer.positionAt(_currentTime),
-      ));
-    });
+  /// 現在時刻より後の動きを消す（以降は今の位置で止まる）
+  void _clearMotionAfter(int index) {
+    if (index < 0 || index >= _project.layers.length) return;
+    final layer = _project.layers[index];
+    if (layer.locked || !layer.hasMotion) return;
+    setState(() => layer.clearMotionAfter(_currentTime));
     _scheduleSave();
+    _showToast('${_fmtTime(_currentTime)} から先の動きを消しました');
   }
 
-  /// 指定した経路キーフレームを削除（ただし最後の1つは削除できない）
-  void _deleteKeyframe(int layerIndex, int keyframeIndex) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (keyframeIndex < 0 ||
-        keyframeIndex >= layer.pathKeyframes.length) {
-      return;
-    }
-    if (layer.pathKeyframes.length <= 1) return; // 最後の1つは消せない
-    setState(() {
-      layer.removePathKeyframeAt(keyframeIndex);
-    });
+  /// 動きをすべて消し、今の位置で固定する
+  void _clearMotion(int index) {
+    if (index < 0 || index >= _project.layers.length) return;
+    final layer = _project.layers[index];
+    if (layer.locked || !layer.hasMotion) return;
+    setState(() => layer.clearMotion(_currentTime));
     _scheduleSave();
-  }
-
-  /// 現在時刻の経路キーフレームを削除
-  void _deleteKeyframeAtCurrent(int layerIndex) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.pathKeyframes.length <= 1) return;
-    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
-    for (int i = 0; i < layer.pathKeyframes.length; i++) {
-      if ((layer.pathKeyframes[i].time.inMilliseconds -
-                  _currentTime.inMilliseconds)
-              .abs() <=
-          toleranceMs) {
-        setState(() => layer.removePathKeyframeAt(i));
-        _scheduleSave();
-        return;
-      }
-    }
-  }
-
-  /// 現在時刻に基準（サイズ・強度・回転）を追加（既にある場合は何もしない）
-  void _addStylePointAtCurrent(int layerIndex) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.styleKeyframes.isEmpty) return;
-    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
-    for (final s in layer.styleKeyframes) {
-      if ((s.time.inMilliseconds - _currentTime.inMilliseconds).abs() <=
-          toleranceMs) {
-        return;
-      }
-    }
-    setState(() {
-      final state = layer.getStateAt(_currentTime);
-      layer.addStyleKeyframe(StylePoint(
-        time: _currentTime,
-        size: state.size,
-        rotation: state.rotation,
-        intensity: state.intensity,
-      ));
-    });
-    _scheduleSave();
-  }
-
-  /// 指定した基準を削除（最後の1つは削除できない）
-  void _deleteStylePoint(int layerIndex, int styleIndex) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (styleIndex < 0 || styleIndex >= layer.styleKeyframes.length) {
-      return;
-    }
-    if (layer.styleKeyframes.length <= 1) return;
-    setState(() {
-      layer.removeStyleKeyframeAt(styleIndex);
-    });
-    _scheduleSave();
-  }
-
-  /// 現在時刻の基準を削除
-  void _deleteStylePointAtCurrent(int layerIndex) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.styleKeyframes.length <= 1) return;
-    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
-    for (int i = 0; i < layer.styleKeyframes.length; i++) {
-      if ((layer.styleKeyframes[i].time.inMilliseconds -
-                  _currentTime.inMilliseconds)
-              .abs() <=
-          toleranceMs) {
-        setState(() => layer.removeStyleKeyframeAt(i));
-        _scheduleSave();
-        return;
-      }
-    }
+    _showToast('動きを消しました（今の位置で固定）');
   }
 
   Future<void> _deleteLayer(int index) async {
@@ -794,7 +702,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final layer = _project.selectedLayer;
     if (layer == null || layer.styleKeyframes.isEmpty) return;
     setState(() {
-      _styleForEdit(layer, _currentTime).intensity = value;
+      _styleOf(layer).intensity = value;
     });
     _scheduleSave();
   }
@@ -803,7 +711,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final layer = _project.selectedLayer;
     if (layer == null || layer.styleKeyframes.isEmpty) return;
     setState(() {
-      _styleForEdit(layer, _currentTime).rotation = radians;
+      _styleOf(layer).rotation = radians;
     });
     _scheduleSave();
   }
@@ -860,72 +768,117 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     return newKf;
   }
 
-  /// 現在時刻に対応する基準を取得または作成。
-  /// 基準が1つだけのときは常にそれを編集する（レイヤー全体で共通の扱い）。
-  /// 基準を時間変化させたい場合はタイムタブから明示的に追加する。
-  StylePoint _getOrCreateStylePointAt(MosaicLayer layer, Duration time) {
+  /// レイヤーの見た目（サイズ・回転・強度）を取得する。
+  /// 見た目はレイヤーごとに1つで、時間では変化しない
+  StylePoint _styleOf(MosaicLayer layer) {
     if (layer.styleKeyframes.isEmpty) {
-      final created = StylePoint(
-        time: time,
+      layer.addStyleKeyframe(StylePoint(
+        time: layer.startTime,
         size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
-      );
-      layer.addStyleKeyframe(created);
-      return created;
+      ));
     }
-    if (layer.styleKeyframes.length == 1) {
-      return layer.styleKeyframes.first;
-    }
-    final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
-    for (final s in layer.styleKeyframes) {
-      if ((s.time.inMilliseconds - time.inMilliseconds).abs() <=
-          toleranceMs) {
-        return s;
-      }
-    }
-    final state = layer.getStateAt(time);
-    final newPoint = StylePoint(
-      time: time,
-      size: state.size,
-      rotation: state.rotation,
-      intensity: state.intensity,
-    );
-    layer.addStyleKeyframe(newPoint);
-    return newPoint;
-  }
-
-  /// 見た目の編集（強度・回転・リサイズ）用に現在時刻の基準を取得する。
-  /// 再生中の操作でも記録（点の自動追加）にはしない。時間で記録するのは
-  /// 位置（経路）だけで、見た目はレイヤー単位の設定として扱う。
-  /// 基準が2つ以上あるレイヤーでは暗黙に新しい点が作られるため、
-  /// 意図しないキーフレーム化に気づけるよう作成時に通知する
-  StylePoint _styleForEdit(MosaicLayer layer, Duration time) {
-    final countBefore = layer.styleKeyframes.length;
-    final style = _getOrCreateStylePointAt(layer, time);
-    if (countBefore > 0 && layer.styleKeyframes.length > countBefore) {
-      _showToast('${_fmtTime(style.time)} に基準を追加');
-    }
-    return style;
+    return layer.styleKeyframes.first;
   }
 
   void _moveLayer(int index, Offset canvasDelta, double scale) {
     if (index < 0 || index >= _project.layers.length) return;
     final layer = _project.layers[index];
     if (layer.locked || layer.pathKeyframes.isEmpty) return;
+    final delta = canvasDelta / scale;
     setState(() {
+      if (_playing) {
+        // 再生しながらのドラッグは動きの記録
+        _writeRecordPoint(
+          layer,
+          _currentTime,
+          _clampToVideo((_recordPos ?? layer.positionAt(_currentTime)) + delta),
+        );
+        return;
+      }
+      // 動きのないレイヤーは、どの時刻で動かしても全体の位置を変える
+      //（止めて置き直しただけで意図しない動きができるのを防ぐ。
+      // 動きを付けるのは再生しながらの記録だけ）
+      if (!layer.hasMotion) {
+        final only = layer.pathKeyframes.first;
+        only.position = _clampToVideo(only.position + delta);
+        return;
+      }
+      // 動きのあるレイヤーでは、その時刻の位置の調整
       final countBefore = layer.pathKeyframes.length;
       final kf = _getOrCreatePathPointAt(layer, _currentTime);
-      // 停止中の移動で新しい時刻に点ができたときだけ知らせる。
-      // 再生しながらの記録は点が増え続けるため、記録インジケータに任せる
-      if (!_playing && layer.pathKeyframes.length > countBefore) {
-        _showToast('${_fmtTime(kf.time)} に経路点を追加');
+      if (layer.pathKeyframes.length > countBefore) {
+        _showToast('${_fmtTime(kf.time)} の位置を追加');
       }
-      kf.position = Offset(
-        (kf.position.dx + canvasDelta.dx / scale)
-            .clamp(0, _videoSize.width),
-        (kf.position.dy + canvasDelta.dy / scale)
-            .clamp(0, _videoSize.height),
-      );
+      kf.position = _clampToVideo(kf.position + delta);
     });
+    _scheduleSave();
+  }
+
+  Offset _clampToVideo(Offset p) => Offset(
+        p.dx.clamp(0.0, _videoSize.width),
+        p.dy.clamp(0.0, _videoSize.height),
+      );
+
+  // --- 動きの記録（再生しながらのドラッグ） ---
+  // 指の動きをそのまま経路にする。既に動きがある区間をなぞり直した
+  // ときは、通過した区間の古い点を新しい記録で置き換える
+
+  /// 記録中のレイヤーと、最後に書いた位置・時刻
+  MosaicLayer? _recordLayer;
+  Offset? _recordPos;
+  Duration? _recordLastTime;
+
+  /// 記録を終えた位置から古い経路へ戻るときに、なだらかにつなぐ時間。
+  /// この間に残っている古い点は外す（直後の古い点へ急に飛ぶのを防ぐ）
+  static const Duration _recordBlend = Duration(milliseconds: 300);
+
+  /// 記録後の自動間引きで許す位置のずれ（動画の長辺に対する比率）
+  static const double _recordSimplifyRatio = 0.003;
+
+  void _writeRecordPoint(MosaicLayer layer, Duration now, Offset position) {
+    final last = _recordLastTime;
+    if (last != null && now > last) {
+      final passedUntil = now - MosaicLayer.dragRecordTolerance;
+      layer.pathKeyframes
+          .removeWhere((k) => k.time > last && k.time < passedUntil);
+    }
+    final kf = _getOrCreatePathPointAt(layer, now);
+    kf.position = position;
+    _recordLayer = layer;
+    _recordPos = position;
+    _recordLastTime = kf.time;
+  }
+
+  void _resetRecording() {
+    _recordLayer = null;
+    _recordPos = null;
+    _recordLastTime = null;
+  }
+
+  /// 記録の締め。指を止めていた間の位置を確定し、点を整理する
+  void _finishRecording() {
+    final layer = _recordLayer;
+    final position = _recordPos;
+    final last = _recordLastTime;
+    if (layer == null || position == null || last == null) {
+      _resetRecording();
+      return;
+    }
+    setState(() {
+      // 指を止めたまま離したときも、離した時刻まではその位置を保つ
+      if (_playing && _currentTime > last) {
+        _writeRecordPoint(layer, _currentTime, position);
+      }
+      final end = _recordLastTime!;
+      layer.pathKeyframes.removeWhere(
+          (k) => k.time > end && k.time <= end + _recordBlend);
+      // 記録で細かく増えた点を、動きを保ったまま減らす
+      layer.simplifyPath(math.max(
+          2.0,
+          math.max(_videoSize.width, _videoSize.height) *
+              _recordSimplifyRatio));
+    });
+    _resetRecording();
     _scheduleSave();
   }
 
@@ -936,6 +889,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final layer = _project.layers[index];
     if (layer.locked) return;
     _captureGestureBase(layer);
+    _resetRecording();
     _lastGesturePointerCount = 1;
     setState(() {
       _draggingLayer = true;
@@ -950,6 +904,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   }
 
   void _onLayerGestureEnd() {
+    _finishRecording();
     _gestureBaseRotation = null;
     _gestureBaseSize = null;
     if (_draggingLayer || _gesturePointerCount != 0) {
@@ -986,7 +941,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       final baseSize = _gestureBaseSize;
       if (baseRotation == null || baseSize == null) return;
       setState(() {
-        final style = _styleForEdit(layer, _currentTime);
+        final style = _styleOf(layer);
         var rotation = baseRotation + details.rotation;
         // 水平・垂直の近くではスナップして戻しやすくする
         const snapRad = 3 * math.pi / 180;
@@ -1011,98 +966,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       });
       _scheduleSave();
     }
-  }
-
-  /// 経路キーフレームを間引く（ドラッグ記録で増えた点の整理）。
-  /// 誤差の許容は動画長辺の0.5%（最低2px）。モザイクの追跡用途では
-  /// 見た目の動きに影響しない範囲
-  void _simplifyPath(int index) {
-    if (index < 0 || index >= _project.layers.length) return;
-    final layer = _project.layers[index];
-    if (layer.pathKeyframes.length <= 2) return;
-    final tolerance = math.max(
-        2.0, math.max(_videoSize.width, _videoSize.height) * 0.005);
-    final countBefore = layer.pathKeyframes.length;
-    int removed = 0;
-    setState(() {
-      removed = layer.simplifyPath(tolerance);
-    });
-    if (removed == 0) {
-      _showToast('間引ける経路点はありませんでした');
-      return;
-    }
-    _scheduleSave();
-    _showToast('経路を間引きました（$countBefore点 → ${layer.pathKeyframes.length}点）');
-  }
-
-  /// 指定した経路キーフレームを直接動かす（経路編集オーバーレイから）
-  void _movePathPoint(
-      int layerIndex, int pointIndex, Offset canvasDelta, double scale) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.locked) return;
-    if (pointIndex < 0 || pointIndex >= layer.pathKeyframes.length) return;
-    setState(() {
-      final kf = layer.pathKeyframes[pointIndex];
-      kf.position = Offset(
-        (kf.position.dx + canvasDelta.dx / scale)
-            .clamp(0, _videoSize.width),
-        (kf.position.dy + canvasDelta.dy / scale)
-            .clamp(0, _videoSize.height),
-      );
-    });
-    _scheduleSave();
-  }
-
-  /// 経路キーフレームの位置を絶対座標で設定（経路点一覧の手動調整から）
-  void _setPathPointPosition(
-      int layerIndex, int pointIndex, Offset position) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.locked) return;
-    if (pointIndex < 0 || pointIndex >= layer.pathKeyframes.length) {
-      return;
-    }
-    setState(() {
-      layer.pathKeyframes[pointIndex].position = Offset(
-        position.dx.clamp(0, _videoSize.width),
-        position.dy.clamp(0, _videoSize.height),
-      );
-    });
-    _scheduleSave();
-  }
-
-  /// 基準のサイズを絶対値で設定（基準一覧の手動調整から）
-  void _setStylePointSize(int layerIndex, int styleIndex, Size size) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.locked) return;
-    if (styleIndex < 0 || styleIndex >= layer.styleKeyframes.length) {
-      return;
-    }
-    setState(() {
-      layer.styleKeyframes[styleIndex].size = Size(
-        size.width.clamp(20.0, _videoSize.width),
-        size.height.clamp(20.0, _videoSize.height),
-      );
-    });
-    _scheduleSave();
-  }
-
-  /// 基準の強度を設定（基準一覧の手動調整から）
-  void _setStylePointIntensity(
-      int layerIndex, int styleIndex, double intensity) {
-    if (layerIndex < 0 || layerIndex >= _project.layers.length) return;
-    final layer = _project.layers[layerIndex];
-    if (layer.locked) return;
-    if (styleIndex < 0 || styleIndex >= layer.styleKeyframes.length) {
-      return;
-    }
-    setState(() {
-      layer.styleKeyframes[styleIndex].intensity =
-          intensity.clamp(2.0, 60.0);
-    });
-    _scheduleSave();
   }
 
   /// リサイズは基準（サイズ）のみを編集し、経路には触れない。
@@ -1137,7 +1000,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }
 
     setState(() {
-      final style = _styleForEdit(layer, _currentTime);
+      final style = _styleOf(layer);
       // 中心固定なのでドラッグ量は2倍でサイズに反映（ハンドル追従）
       final newW = (style.size.width + imgDx * widthSign * 2)
           .clamp(20.0, _videoSize.width);
@@ -1358,12 +1221,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           : (selectedLayer.endTime > _totalDuration
               ? _totalDuration
               : selectedLayer.endTime),
-      pathTimes: selectedLayer?.pathKeyframes
-          .map((p) => p.time)
-          .toList(growable: false),
-      styleTimes: selectedLayer?.styleKeyframes
-          .map((s) => s.time)
-          .toList(growable: false),
+      motionStart: selectedLayer != null && selectedLayer.hasMotion
+          ? selectedLayer.pathKeyframes.first.time
+          : null,
+      motionEnd: selectedLayer != null && selectedLayer.hasMotion
+          ? selectedLayer.pathKeyframes.last.time
+          : null,
     );
 
     final bottomSheet = EditorBottomSheet(
@@ -1389,16 +1252,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       onSetStart: _setLayerStart,
       onSetEnd: _setLayerEnd,
       onSeekTo: _seekTo,
-      onAddKeyframeAtCurrent: _addKeyframeAtCurrent,
-      onDeleteKeyframeAtCurrent: _deleteKeyframeAtCurrent,
-      onDeleteKeyframe: _deleteKeyframe,
-      onSimplifyPath: _simplifyPath,
-      onAddStylePointAtCurrent: _addStylePointAtCurrent,
-      onDeleteStylePointAtCurrent: _deleteStylePointAtCurrent,
-      onDeleteStylePoint: _deleteStylePoint,
-      onSetPathPointPosition: _setPathPointPosition,
-      onSetStylePointSize: _setStylePointSize,
-      onSetStylePointIntensity: _setStylePointIntensity,
+      onClearMotionAfter: _clearMotionAfter,
+      onClearMotion: _clearMotion,
     );
 
     return Stack(
@@ -1472,7 +1327,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                         : AppTheme.danger,
                     label: _gesturePointerCount >= 2
                         ? 'サイズ・回転を調整中'
-                        : '経路を記録中 · ${selectedLayer.pathKeyframes.length}点',
+                        : (_playing ? '動きを記録中' : '位置を調整中'),
                   ),
                 if (_toast != null) ...[
                   const SizedBox(height: 6),
@@ -1615,19 +1470,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       onGestureStart: () => _onLayerGestureStart(i),
                       onGestureEnd: _onLayerGestureEnd,
                     ),
-              // 選択中レイヤーの移動経路（前後の経路を表示・点をドラッグで修正）
+              // 選択中レイヤーの記録済みの動き（表示のみ）
               if (!_saving && _selectedPathLayer != null)
-                PathEditOverlay(
+                PathOverlay(
                   key: ValueKey('path_${_selectedPathLayer!.id}'),
                   pathKeyframes: _selectedPathLayer!.pathKeyframes,
                   videoRect: videoRect,
                   scale: scale,
                   currentTime: _currentTime,
-                  enabled: !_selectedPathLayer!.locked,
-                  onMovePoint: (i, delta) => _movePathPoint(
-                      _project.selectedLayerIndex, i, delta, scale),
-                  onTapPoint: (i) => _seekTo(
-                      _selectedPathLayer!.pathKeyframes[i].time),
                 ),
               if (_saving)
                 Positioned.fill(

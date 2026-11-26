@@ -31,12 +31,12 @@ class CompactPlaybackBar extends StatefulWidget {
   final bool isMuted;
   final VoidCallback? onToggleMute;
 
-  /// 選択中レイヤーの俯瞰表示（表示範囲・経路点・基準をスライダー直上に
-  /// 重ねる）。pathTimes が null なら非表示
+  /// 選択中レイヤーの俯瞰表示（表示範囲と、動きを記録済みの区間を
+  /// スライダー直上に重ねる）。layerStart が null なら非表示
   final Duration? layerStart;
   final Duration? layerEnd;
-  final List<Duration>? pathTimes;
-  final List<Duration>? styleTimes;
+  final Duration? motionStart;
+  final Duration? motionEnd;
 
   const CompactPlaybackBar({
     super.key,
@@ -54,8 +54,8 @@ class CompactPlaybackBar extends StatefulWidget {
     this.onScrubEnd,
     this.layerStart,
     this.layerEnd,
-    this.pathTimes,
-    this.styleTimes,
+    this.motionStart,
+    this.motionEnd,
   });
 
   @override
@@ -338,9 +338,9 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                         },
                       ),
                     ),
-                    // 選択中レイヤーの俯瞰（表示範囲の帯 + 経路点 + 基準）を
+                    // 選択中レイヤーの俯瞰（表示範囲の帯 + 動きの区間）を
                     // トラックの上の余白に重ねる。タッチはスライダーに透過
-                    if (widget.pathTimes != null)
+                    if (widget.layerStart != null)
                       Positioned(
                         // つまみ半径ぶんトラックが内側に寄るのに合わせる
                         left: 6,
@@ -360,15 +360,12 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                                       ?.inMilliseconds
                                       .toDouble() ??
                                   totalMs,
-                              pathMs: [
-                                for (final t in widget.pathTimes!)
-                                  t.inMilliseconds.toDouble()
-                              ],
-                              styleMs: [
-                                for (final t in widget.styleTimes ??
-                                    const <Duration>[])
-                                  t.inMilliseconds.toDouble()
-                              ],
+                              motionStartMs: widget.motionStart
+                                  ?.inMilliseconds
+                                  .toDouble(),
+                              motionEndMs: widget.motionEnd
+                                  ?.inMilliseconds
+                                  .toDouble(),
                             ),
                           ),
                         ),
@@ -537,60 +534,43 @@ class _LayerStripPainter extends CustomPainter {
   final double winLenMs;
   final double layerStartMs;
   final double layerEndMs;
-  final List<double> pathMs;
-  final List<double> styleMs;
+  final double? motionStartMs;
+  final double? motionEndMs;
 
   _LayerStripPainter({
     required this.winStartMs,
     required this.winLenMs,
     required this.layerStartMs,
     required this.layerEndMs,
-    required this.pathMs,
-    required this.styleMs,
+    required this.motionStartMs,
+    required this.motionEndMs,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     if (winLenMs <= 0 || size.isEmpty) return;
     double x(double ms) => ((ms - winStartMs) / winLenMs) * size.width;
-    bool inWindow(double ms) =>
-        ms >= winStartMs && ms <= winStartMs + winLenMs;
-    final cy = size.height / 2;
 
-    // 表示範囲の帯
-    final left = x(layerStartMs).clamp(0.0, size.width);
-    final right = x(layerEndMs).clamp(0.0, size.width);
-    if (right > left) {
+    void band(double startMs, double endMs, double cy, Color color) {
+      final left = x(startMs).clamp(0.0, size.width);
+      final right = x(endMs).clamp(0.0, size.width);
+      if (right <= left) return;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTRB(left, cy - 1.5, right, cy + 1.5),
           const Radius.circular(1.5),
         ),
-        Paint()..color = AppTheme.accent.withValues(alpha: 0.45),
+        Paint()..color = color,
       );
     }
 
-    // 基準（ひし形、下寄り）
-    final stylePaint = Paint()..color = AppTheme.warning;
-    final styleY = size.height * 0.68;
-    for (final ms in styleMs) {
-      if (!inWindow(ms)) continue;
-      final cx = x(ms);
-      final diamond = Path()
-        ..moveTo(cx, styleY - 2.8)
-        ..lineTo(cx + 2.8, styleY)
-        ..lineTo(cx, styleY + 2.8)
-        ..lineTo(cx - 2.8, styleY)
-        ..close();
-      canvas.drawPath(diamond, stylePaint);
-    }
-
-    // 経路点（丸、上寄り）
-    final dotPaint = Paint()..color = AppTheme.accentBright;
-    final dotY = size.height * 0.32;
-    for (final ms in pathMs) {
-      if (!inWindow(ms)) continue;
-      canvas.drawCircle(Offset(x(ms), dotY), 2.0, dotPaint);
+    // 表示範囲（上）と、動きを記録済みの区間（下）
+    band(layerStartMs, layerEndMs, size.height * 0.3,
+        AppTheme.accent.withValues(alpha: 0.45));
+    final motionStart = motionStartMs;
+    final motionEnd = motionEndMs;
+    if (motionStart != null && motionEnd != null) {
+      band(motionStart, motionEnd, size.height * 0.75, AppTheme.accentBright);
     }
   }
 

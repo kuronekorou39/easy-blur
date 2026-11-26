@@ -41,8 +41,8 @@ dart run flutter_launcher_icons     # assets/icon/ の PNG からランチャー
 ### データモデル（`lib/models/`）
 
 - `EditorProject`: 1メディア（画像 or 動画）= 1プロジェクト。複数の `MosaicLayer` を持つ。
-- `MosaicLayer`: 1つのモザイク/ぼかし効果。**経路**（`PathPoint` — 位置のみのキーフレーム列）と**基準**（`StylePoint` — サイズ・回転・強度のキーフレーム列）を独立したキーフレーム列として持ち、`getStateAt(time)` でそれぞれ線形補間して合成する。この分離により、位置は細かく動かしつつサイズ・強度は少ない点で制御する、といった編集がしやすくなっている。
-- 旧フォーマット（`blackout`/`whiteout` タイプ、位置とスタイルが同居した単一 `keyframes` 配列）からの自動移行ロジックが `MosaicLayer.fromJson` にある。互換性のため保存データを読む際は必ずこの経路を通る。
+- `MosaicLayer`: 1つのモザイク/ぼかし効果。時間で変わるのは位置だけ。**経路**（`PathPoint` — 位置のキーフレーム列）を `positionAt(time)` で線形補間し、見た目（サイズ・回転・強度）はレイヤーごとに1つの**基準**（`StylePoint`、`styleKeyframes` の先頭要素）で持つ。動きは「再生しながらドラッグ」で記録し、点単位の編集UIは持たない（なぞり直しで上書き、記録後に自動で間引く）。
+- 旧フォーマット（`blackout`/`whiteout` タイプ、位置とスタイルが同居した単一 `keyframes` 配列）からの自動移行と、複数あった基準を先頭1つへ集約する処理が `MosaicLayer.fromJson` にある。互換性のため保存データを読む際は必ずこの経路を通る。
 
 ### 永続化・履歴（`lib/utils/`）
 
@@ -58,8 +58,8 @@ dart run flutter_launcher_icons     # assets/icon/ の PNG からランチャー
 ### 画面構成（`lib/screens/`, `lib/widgets/`）
 
 - `HomeScreen`（プロジェクト一覧・新規作成）→ `ImageEditorScreen` / `VideoEditorScreen` にメディア種別で分岐。
-- `VideoEditorScreen`（約1800行）と `LayerPanel`（約3000行、`lib/widgets/`）が最も規模が大きく、レイヤー管理・キーフレーム編集・シークバー・再生制御などの中心的なロジックを持つ。
-- 編集UI部品（`CompactPlaybackBar`、`MosaicOverlay`、`PathEditOverlay` など）は `lib/widgets/` に配置し、画像/動画両編集画面から共有される。
+- `VideoEditorScreen`（約1800行）と `LayerPanel`（約1900行、`lib/widgets/`）が最も規模が大きく、レイヤー管理・動きの記録・シークバー・再生制御などの中心的なロジックを持つ。
+- 編集UI部品（`CompactPlaybackBar`、`MosaicOverlay`、`PathOverlay` など）は `lib/widgets/` に配置し、画像/動画両編集画面から共有される。
 
 ## 守るべきルール
 
