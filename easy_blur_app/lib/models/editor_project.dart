@@ -8,7 +8,9 @@ enum MediaType {
 class EditorProject {
   /// プロジェクトの一意ID。保存時はこれを使ってファイル名を決める。
   final String id;
-  final String mediaPath;
+  /// メディアファイルのパス。取り込み時や旧データの移行時に
+  /// アプリの保存領域内のパスへ付け替える
+  String mediaPath;
   final MediaType mediaType;
   final List<MosaicLayer> layers;
   int selectedLayerIndex;

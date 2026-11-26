@@ -545,25 +545,50 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
       );
   }
 
-  void _handleBack() {
-    // 自動保存されているので確認不要、そのまま戻る
-    Navigator.of(context).pop();
+  bool _closing = false;
+
+  /// 自動保存されているので確認なしで戻る。ただし保留中の保存を
+  /// 書き終えてから閉じる（ホームの一覧が直後に読み直すため）
+  Future<void> _handleBack() async {
+    if (_closing) return;
+    if (_saving) {
+      _showSnack(
+        icon: Icons.hourglass_top_rounded,
+        message: '書き出し中は戻れません',
+        color: AppTheme.warning,
+      );
+      return;
+    }
+    _closing = true;
+    try {
+      await ProjectStorage.flush(_project);
+    } catch (_) {
+      // 保存に失敗しても画面は閉じられるようにする
+    }
+    if (mounted) Navigator.of(context).pop();
   }
 
   // --- ビルド ---
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.bgPrimary,
-      body: _loading
-          ? const _LoadingView()
-          : _loadError != null
-              ? _ErrorView(
-                  error: _loadError!,
-                  onBack: () => Navigator.of(context).pop(),
-                )
-              : _buildEditor(),
+    // システムの戻る操作も _handleBack を通し、保存を待ってから閉じる
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
+        backgroundColor: AppTheme.bgPrimary,
+        body: _loading
+            ? const _LoadingView()
+            : _loadError != null
+                ? _ErrorView(
+                    error: _loadError!,
+                    onBack: _handleBack,
+                  )
+                : _buildEditor(),
+      ),
     );
   }
 

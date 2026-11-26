@@ -24,10 +24,14 @@ class _ProjectThumbnailState extends State<ProjectThumbnail> {
   Uint8List? _videoThumb;
   bool _loading = false;
 
+  /// メディアファイルが見つからない（外部要因で消えた）プロジェクトか
+  bool _missing = false;
+
   @override
   void initState() {
     super.initState();
-    if (widget.project.isVideo) {
+    _missing = !File(widget.project.mediaPath).existsSync();
+    if (widget.project.isVideo && !_missing) {
       _loadVideoThumb();
     }
   }
@@ -57,6 +61,7 @@ class _ProjectThumbnailState extends State<ProjectThumbnail> {
 
   @override
   Widget build(BuildContext context) {
+    if (_missing) return _missingView();
     if (widget.project.isImage) {
       final file = File(widget.project.mediaPath);
       return Image.file(
@@ -75,6 +80,30 @@ class _ProjectThumbnailState extends State<ProjectThumbnail> {
       );
     }
     return _fallback(loading: _loading);
+  }
+
+  Widget _missingView() {
+    return Container(
+      color: AppTheme.bgTertiary,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.broken_image_rounded,
+            size: 26,
+            color: AppTheme.textMuted.withValues(alpha: 0.7),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'メディアが\n見つかりません',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _fallback({bool loading = false}) {

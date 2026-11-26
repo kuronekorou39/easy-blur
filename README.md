@@ -27,6 +27,13 @@ flutter run
 dart run flutter_launcher_icons
 ```
 
+### テスト
+
+```bash
+cd easy_blur_app
+flutter test
+```
+
 ### リリース手順
 
 1. `easy_blur_app/pubspec.yaml` の `version` を上げる

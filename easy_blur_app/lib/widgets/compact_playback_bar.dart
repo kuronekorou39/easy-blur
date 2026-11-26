@@ -84,8 +84,19 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
     30000,
   ];
 
-  /// 再生速度の選択肢
-  static const List<double> _speedOptions = [0.1, 0.2, 0.5, 1.0, 2.0];
+  /// 再生速度の選択肢。1/30 はコマ送り（毎秒約1コマ、30fps換算）
+  static const List<double> _speedOptions = [
+    1 / 30,
+    0.1,
+    0.2,
+    0.5,
+    1.0,
+    2.0,
+  ];
+
+  /// 上段の左右スロット幅。同じ固定幅にすることでスライダーが
+  /// 画面中央に揃う（右スロットは総時間 + ズームチップが入る幅）
+  static const double _sideSlotWidth = 96;
 
   /// ズーム倍率の選択肢
   static const List<double> _zoomOptions = [1, 2, 5, 10];
@@ -207,6 +218,7 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
   }
 
   static String _formatSpeed(double speed) {
+    if (speed < 0.05) return 'コマ送り';
     if (speed == speed.roundToDouble()) {
       return '${speed.toInt()}x';
     }
@@ -260,19 +272,40 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 上段: 時刻 + プログレスバー + 総時間 + ズーム
+          // 上段: [ミュート + 時刻] + プログレスバー + [総時間 + ズーム]。
+          // 左右を同じ固定幅のスロットにしてスライダーを中央に揃える
           Row(
             children: [
-              Text(
-                _formatTime(widget.currentTime, showFraction: true),
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppTheme.textPrimary,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              SizedBox(
+                width: _sideSlotWidth,
+                child: Row(
+                  children: [
+                    if (widget.onToggleMute != null) ...[
+                      _MuteButton(
+                        isMuted: widget.isMuted,
+                        onTap: widget.onToggleMute!,
+                        compact: true,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        _formatTime(widget.currentTime,
+                            showFraction: true),
+                        overflow: TextOverflow.clip,
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textPrimary,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: Stack(
                   alignment: Alignment.center,
@@ -344,21 +377,29 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                _formatTime(widget.totalDuration),
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppTheme.textMuted,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              SizedBox(
+                width: _sideSlotWidth,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Text(
+                      _formatTime(widget.totalDuration),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.textMuted,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    _MenuChip(
+                      icon: Icons.zoom_in_rounded,
+                      label: '×${_zoom.toInt()}',
+                      isActive: _zoom > 1.0,
+                      compact: true,
+                      onTapMenu: _showZoomMenu,
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              _MenuChip(
-                icon: Icons.zoom_in_rounded,
-                label: '×${_zoom.toInt()}',
-                isActive: _zoom > 1.0,
-                compact: true,
-                onTapMenu: _showZoomMenu,
               ),
             ],
           ),
@@ -433,20 +474,10 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
             ),
           ],
           const SizedBox(height: 4),
-          // 下段: 戻る / 再生 / 進む（左端にミュート、右端に速度）
+          // 下段: 戻る / 再生 / 進む（右端に速度。ミュートは上段左へ移動）
           Row(
             children: [
-              Expanded(
-                child: widget.onToggleMute == null
-                    ? const SizedBox()
-                    : Align(
-                        alignment: Alignment.centerLeft,
-                        child: _MuteButton(
-                          isMuted: widget.isMuted,
-                          onTap: widget.onToggleMute!,
-                        ),
-                      ),
-              ),
+              const Expanded(child: SizedBox()),
               _SeekButton(
                 icon: Icons.fast_rewind_rounded,
                 label: label,
@@ -571,8 +602,13 @@ class _LayerStripPainter extends CustomPainter {
 class _MuteButton extends StatelessWidget {
   final bool isMuted;
   final VoidCallback onTap;
+  final bool compact;
 
-  const _MuteButton({required this.isMuted, required this.onTap});
+  const _MuteButton({
+    required this.isMuted,
+    required this.onTap,
+    this.compact = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -582,8 +618,8 @@ class _MuteButton extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: Container(
-          width: 44,
-          height: 44,
+          width: compact ? 36 : 44,
+          height: compact ? 26 : 44,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: isMuted
@@ -601,7 +637,7 @@ class _MuteButton extends StatelessWidget {
             isMuted
                 ? Icons.volume_off_rounded
                 : Icons.volume_up_rounded,
-            size: 19,
+            size: compact ? 15 : 19,
             color: isMuted
                 ? AppTheme.accentBright
                 : AppTheme.textPrimary,

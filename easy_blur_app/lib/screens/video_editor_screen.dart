@@ -53,6 +53,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   bool _scrubbing = false;
   bool _resumeAfterScrub = false;
 
+  // 再生したまま終端に到達して自動停止したか。この状態からシークバーの
+  // スクラブで手前へ戻したら「続きを見たい」操作とみなし、自動で再生を
+  // 再開する。経路点タップなど編集目的のジャンプでは再開しない
+  //（再生中のドラッグは記録になるため、意図しない点が増えてしまう）
+  bool _autoStoppedAtEnd = false;
+
   // 2秒以上離れた位置への実シーク所要時間の最大値（ms）。未計測は -1。
   // 「軽い」と実測できた動画だけドラッグ中のライブシークを行う。
   // （逆だと、最初のドラッグで必ず重いシークが発行されて長時間固まる）
@@ -177,6 +183,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       if (_seeking || _pendingSeek != null || _scrubbing) return;
       final nowPlaying = ctrl.value.isPlaying;
 
+      // 再生したまま終端に到達して止まったことを記録する
+      if (_playing &&
+          !nowPlaying &&
+          _totalDuration > Duration.zero &&
+          pos >= _totalDuration - const Duration(milliseconds: 300)) {
+        _autoStoppedAtEnd = true;
+      }
+
       // 再生ローディング解除条件（いずれか）:
       //   - isPlaying が true になった
       //   - position が開始位置より進んだ
@@ -266,6 +280,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     if (ctrl == null) return;
     _playLoadingTimeout?.cancel();
     _resumeAfterScrub = false; // 手動操作が最優先
+    _autoStoppedAtEnd = false;
     if (ctrl.value.isPlaying) {
       ctrl.pause();
       setState(() {
@@ -344,6 +359,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
           time.inMilliseconds.clamp(0, _totalDuration.inMilliseconds),
     );
     setState(() => _currentTime = clamped);
+    // スクラブ以外のジャンプ（点のタップ・スキップ等）は編集目的なので、
+    // 終端停止後の自動再開の対象から外す
+    if (!_scrubbing) _autoStoppedAtEnd = false;
     // ドラッグ中は原則シークを発行せず、指を離したときに1回だけにする。
     // シークが軽いと実測済みの動画に限りライブシークする
     if (_scrubbing && !_canLiveScrub) {
@@ -399,6 +417,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   /// スクラブ終了: 残っているシークが完了してから再生を再開する
   void _onScrubEnd() {
     _scrubbing = false;
+    // 終端で自動停止した後にスクラブで手前へ戻したら再生を再開する
+    if (_autoStoppedAtEnd) {
+      _autoStoppedAtEnd = false;
+      final target = _scrubSkippedTarget ?? _pendingSeek ?? _currentTime;
+      if (target < _totalDuration - const Duration(milliseconds: 500)) {
+        _resumeAfterScrub = true;
+      }
+    }
     // ドラッグ中に省略していた最終位置へ確定シーク
     if (_scrubSkippedTarget != null) {
       var target = _scrubSkippedTarget!;
@@ -789,12 +815,21 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   }
 
   /// 見た目の編集（強度・回転・リサイズ）用に現在時刻の基準を取得する。
-  /// 基準が2つ以上あるレイヤーでは暗黙に新しい点が作られるため、
-  /// 意図しないキーフレーム化に気づけるよう作成時に通知する
-  StylePoint _styleForEdit(MosaicLayer layer, Duration time) {
+  /// [record] が true（キャンバス上のジェスチャ操作）で再生中なら、経路と
+  /// 同じ「記録」として扱い、基準が1つだけでも現在時刻に点を作って
+  /// サイズ・回転の時間変化を残す。スライダー等のパネル操作は値を試す
+  /// 用途が多いため記録にしない。
+  /// 記録以外で暗黙に新しい点が作られたときは、意図しない
+  /// キーフレーム化に気づけるよう通知する（記録中はバッジに任せる）
+  StylePoint _styleForEdit(MosaicLayer layer, Duration time,
+      {bool record = false}) {
+    final recording = record && _playing;
     final countBefore = layer.styleKeyframes.length;
-    final style = _getOrCreateStylePointAt(layer, time);
-    if (countBefore > 0 && layer.styleKeyframes.length > countBefore) {
+    final style =
+        _getOrCreateStylePointAt(layer, time, forceAtTime: recording);
+    if (!recording &&
+        countBefore > 0 &&
+        layer.styleKeyframes.length > countBefore) {
       _showToast('${_fmtTime(style.time)} に基準を追加');
     }
     return style;
@@ -879,7 +914,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       final baseSize = _gestureBaseSize;
       if (baseRotation == null || baseSize == null) return;
       setState(() {
-        final style = _styleForEdit(layer, _currentTime);
+        final style = _styleForEdit(layer, _currentTime, record: true);
         var rotation = baseRotation + details.rotation;
         // 水平・垂直の近くではスナップして戻しやすくする
         const snapRad = 3 * math.pi / 180;
@@ -1030,7 +1065,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     }
 
     setState(() {
-      final style = _styleForEdit(layer, _currentTime);
+      final style = _styleForEdit(layer, _currentTime, record: true);
       // 中心固定なのでドラッグ量は2倍でサイズに反映（ハンドル追従）
       final newW = (style.size.width + imgDx * widthSign * 2)
           .clamp(20.0, _videoSize.width);
@@ -1182,25 +1217,46 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       );
   }
 
-  void _handleBack() {
-    // 自動保存されているので確認なしで戻る
-    Navigator.of(context).pop();
+  bool _closing = false;
+
+  /// 自動保存されているので確認なしで戻る。ただし保留中の保存を
+  /// 書き終えてから閉じる（ホームの一覧が直後に読み直すため）
+  Future<void> _handleBack() async {
+    if (_closing) return;
+    if (_saving) {
+      _showToast('書き出し中は戻れません');
+      return;
+    }
+    _closing = true;
+    try {
+      await ProjectStorage.flush(_project);
+    } catch (_) {
+      // 保存に失敗しても画面は閉じられるようにする
+    }
+    if (mounted) Navigator.of(context).pop();
   }
 
   // --- ビルド ---
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.bgPrimary,
-      body: _loading
-          ? const _LoadingView()
-          : _loadError != null
-              ? _ErrorView(
-                  error: _loadError!,
-                  onBack: () => Navigator.of(context).pop(),
-                )
-              : _buildEditor(),
+    // システムの戻る操作も _handleBack を通し、保存を待ってから閉じる
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
+        backgroundColor: AppTheme.bgPrimary,
+        body: _loading
+            ? const _LoadingView()
+            : _loadError != null
+                ? _ErrorView(
+                    error: _loadError!,
+                    onBack: _handleBack,
+                  )
+                : _buildEditor(),
+      ),
     );
   }
 
@@ -1343,7 +1399,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                         ? AppTheme.accentBright
                         : AppTheme.danger,
                     label: _gesturePointerCount >= 2
-                        ? 'サイズ・回転を調整中'
+                        ? (_playing
+                            ? 'サイズ・回転を記録中 · '
+                                '${selectedLayer.styleKeyframes.length}点'
+                            : 'サイズ・回転を調整中')
                         : '経路を記録中 · ${selectedLayer.pathKeyframes.length}点',
                   ),
                 if (_toast != null) ...[

@@ -62,7 +62,6 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _loadProjects() async {
-    await ProjectStorage.cleanupMissingMedia();
     final projects = await ProjectStorage.list();
     if (!mounted) return;
     setState(() {
@@ -100,6 +99,9 @@ class _HomeScreenState extends State<HomeScreen>
         mediaPath: path,
         mediaType: video ? MediaType.video : MediaType.image,
       );
+      // ピッカーが返すのはキャッシュ上のコピーで OS に消されうるため、
+      // アプリの保存領域へ移して保持する
+      project.mediaPath = await ProjectStorage.importMedia(path, project.id);
       // 作成時点で保存（最小限の内容で）
       await ProjectStorage.saveNow(project);
 
@@ -176,7 +178,7 @@ class _HomeScreenState extends State<HomeScreen>
       ),
     );
     if (confirmed == true) {
-      await ProjectStorage.delete(project.id);
+      await ProjectStorage.delete(project);
       if (mounted) _loadProjects();
     }
   }
