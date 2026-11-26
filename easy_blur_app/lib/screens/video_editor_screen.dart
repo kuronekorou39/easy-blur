@@ -1027,6 +1027,16 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   Future<void> _saveVideo() async {
     if (_videoController == null || _saving) return;
 
+    // 焼き込みは Android のネイティブ実装しかない
+    if (!Platform.isAndroid) {
+      _showSnack(
+        icon: Icons.info_outline_rounded,
+        message: '動画の保存は Android 版のみ対応しています',
+        color: AppTheme.warning,
+      );
+      return;
+    }
+
     if (_videoController!.value.isPlaying) {
       _videoController!.pause();
       setState(() => _playing = false);

@@ -61,7 +61,9 @@ dev_dependencies:
 # ランチャーアイコン生成設定 (dart run flutter_launcher_icons で再生成)
 flutter_launcher_icons:
   android: true
-  ios: false
+  # iOS 用の画像はリポジトリに入れず、CI のビルド時に生成する
+  ios: true
+  remove_alpha_ios: true
   image_path: "assets/icon/icon_full.png"
   adaptive_icon_background: "assets/icon/icon_background.png"
   adaptive_icon_foreground: "assets/icon/icon_foreground.png"

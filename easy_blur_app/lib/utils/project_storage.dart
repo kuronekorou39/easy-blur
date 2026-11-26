@@ -73,6 +73,15 @@ class ProjectStorage {
   static Future<void> _adoptCachedMedia(EditorProject project) async {
     final mediaDir = await _mediaDir();
     if (p.isWithin(mediaDir.path, project.mediaPath)) return;
+    // iOS ではアプリの更新などで保存領域の絶対パスが変わる。保存領域の
+    // 同名ファイルが残っていれば、そちらを指し直す
+    final relocated = p.join(mediaDir.path, p.basename(project.mediaPath));
+    if (!await File(project.mediaPath).exists() &&
+        await File(relocated).exists()) {
+      project.mediaPath = relocated;
+      await _write(project);
+      return;
+    }
     final cacheDir = await getTemporaryDirectory();
     if (!p.isWithin(cacheDir.path, project.mediaPath)) return;
     if (!await File(project.mediaPath).exists()) return;
