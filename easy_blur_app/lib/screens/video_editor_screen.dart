@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:gal/gal.dart';
 import 'package:video_player/video_player.dart';
 import '../models/models.dart';
@@ -27,7 +28,8 @@ class VideoEditorScreen extends StatefulWidget {
   State<VideoEditorScreen> createState() => _VideoEditorScreenState();
 }
 
-class _VideoEditorScreenState extends State<VideoEditorScreen> {
+class _VideoEditorScreenState extends State<VideoEditorScreen>
+    with SingleTickerProviderStateMixin {
   late EditorProject _project;
   VideoPlayerController? _videoController;
   bool _loading = true;
@@ -52,6 +54,25 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   // スクラブ（スライダードラッグ）中は一時停止し、離したら再開する
   bool _scrubbing = false;
   bool _resumeAfterScrub = false;
+
+  // --- 再生時計 ---
+  // プラットフォームから取れる再生位置は 100ms 間隔のポーリングなので、
+  // そのまま使うとモザイクが 10fps でしか動かず、映像より遅れて見える。
+  // 再生中は「最後に取得した位置 + 経過時間 × 再生速度」で毎フレームの
+  // 時刻を推定し、ポーリング結果で補正する。記録する点の時刻にも
+  // この推定値（_currentTime）を使う
+  late final Ticker _clockTicker;
+  final Stopwatch _clockWatch = Stopwatch();
+  Duration _clockAnchor = Duration.zero;
+  Duration? _lastPolledPos;
+
+  /// 推定時刻が進むたびに増やす。キャンバスと出力プレビューだけを
+  /// 毎フレーム再構築するための通知（画面全体の setState は避ける）
+  final ValueNotifier<int> _frameTick = ValueNotifier(0);
+
+  /// 推定とポーリング結果の差がこれ未満なら、時刻が前後に飛ばないよう
+  /// 少しずつ寄せる。これ以上ずれていたら（シーク直後など）即座に合わせる
+  static const int _clockSnapThresholdMs = 120;
 
   // 再生したまま終端に到達して自動停止したか。この状態からシークバーの
   // スクラブで手前へ戻したら「続きを見たい」操作とみなし、自動で再生を
@@ -105,7 +126,54 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     _playbackSpeed = _project.playbackSpeed;
     _muted = _project.muted;
     _history.push(_project);
+    _clockTicker = createTicker(_onClockTick);
     _initVideo();
+  }
+
+  Duration _clockEstimate() =>
+      _clockAnchor +
+      Duration(
+        microseconds:
+            (_clockWatch.elapsedMicroseconds * _playbackSpeed).round(),
+      );
+
+  void _onClockTick(Duration _) {
+    if (_seeking || _pendingSeek != null || _scrubbing) return;
+    var estimate = _clockEstimate();
+    if (estimate > _totalDuration) estimate = _totalDuration;
+    if (estimate == _currentTime) return;
+    _currentTime = estimate;
+    _frameTick.value++;
+  }
+
+  void _stopClock() {
+    _clockWatch.stop();
+    if (_clockTicker.isActive) _clockTicker.stop();
+  }
+
+  /// ポーリングで得た再生位置に時計を合わせ、現在時刻として使う値を返す。
+  /// 位置が進んでいない（停止・バッファ待ち）ときは時計を止める
+  Duration _syncClock(Duration pos, bool playing) {
+    final advancing = playing && pos != _lastPolledPos;
+    _lastPolledPos = pos;
+    if (!advancing) {
+      _stopClock();
+      return pos;
+    }
+    var anchor = pos;
+    if (_clockTicker.isActive) {
+      final estimate = _clockEstimate();
+      final diffMs = (pos - estimate).inMilliseconds;
+      if (diffMs.abs() < _clockSnapThresholdMs) {
+        anchor = estimate + Duration(milliseconds: (diffMs * 0.25).round());
+      }
+    }
+    _clockAnchor = anchor;
+    _clockWatch
+      ..reset()
+      ..start();
+    if (!_clockTicker.isActive) _clockTicker.start();
+    return anchor;
   }
 
   Future<void> _initVideo() async {
@@ -204,11 +272,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
         }
       }
 
-      if (pos != _currentTime ||
+      final time = _syncClock(pos, nowPlaying);
+      if (time != _currentTime ||
           nowPlaying != _playing ||
           newPlayLoading != _playLoading) {
         setState(() {
-          _currentTime = pos;
+          _currentTime = time;
           _playing = nowPlaying;
           _playLoading = newPlayLoading;
         });
@@ -225,6 +294,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     _positionTimer?.cancel();
     _playLoadingTimeout?.cancel();
     _toastTimer?.cancel();
+    _clockTicker.dispose();
+    _frameTick.dispose();
     _videoController?.dispose();
     super.dispose();
   }
@@ -283,6 +354,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     _autoStoppedAtEnd = false;
     if (ctrl.value.isPlaying) {
       ctrl.pause();
+      _stopClock();
       setState(() {
         _playing = false;
         _playLoading = false;
@@ -333,6 +405,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   void _setPlaybackSpeed(double speed) {
     final ctrl = _videoController;
     if (ctrl == null) return;
+    // 速度を変える前の推定位置を起点にし直す（経過時間に新しい速度が
+    // 掛かって時刻が飛ぶのを防ぐ）
+    if (_clockTicker.isActive) {
+      _clockAnchor = _clockEstimate();
+      _clockWatch.reset();
+    }
     setState(() => _playbackSpeed = speed);
     ctrl.setPlaybackSpeed(speed);
     // 次回開いたとき復元できるよう保存（履歴には積まない）
@@ -358,6 +436,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       milliseconds:
           time.inMilliseconds.clamp(0, _totalDuration.inMilliseconds),
     );
+    _stopClock();
     setState(() => _currentTime = clamped);
     // スクラブ以外のジャンプ（点のタップ・スキップ等）は編集目的なので、
     // 終端停止後の自動再開の対象から外す
@@ -407,6 +486,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     _scrubbing = true;
     final ctrl = _videoController;
     if (ctrl == null) return;
+    _stopClock();
     if (ctrl.value.isPlaying) {
       _resumeAfterScrub = true;
       ctrl.pause();
@@ -509,7 +589,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   void _ensureBoundaryPoints(MosaicLayer layer) {
     for (final t in [layer.startTime, layer.endTime]) {
       _getOrCreatePathPointAt(layer, t);
-      _getOrCreateStylePointAt(layer, t, forceAtTime: true);
+      // 基準が1つだけのレイヤーは全時刻で共通なので、点は増えない
+      _getOrCreateStylePointAt(layer, t);
     }
   }
 
@@ -782,9 +863,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   /// 現在時刻に対応する基準を取得または作成。
   /// 基準が1つだけのときは常にそれを編集する（レイヤー全体で共通の扱い）。
   /// 基準を時間変化させたい場合はタイムタブから明示的に追加する。
-  /// [forceAtTime] が true なら基準が1つでも指定時刻に点を用意する
-  StylePoint _getOrCreateStylePointAt(MosaicLayer layer, Duration time,
-      {bool forceAtTime = false}) {
+  StylePoint _getOrCreateStylePointAt(MosaicLayer layer, Duration time) {
     if (layer.styleKeyframes.isEmpty) {
       final created = StylePoint(
         time: time,
@@ -793,7 +872,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       layer.addStyleKeyframe(created);
       return created;
     }
-    if (layer.styleKeyframes.length == 1 && !forceAtTime) {
+    if (layer.styleKeyframes.length == 1) {
       return layer.styleKeyframes.first;
     }
     final toleranceMs = MosaicLayer.pointMatchTolerance.inMilliseconds;
@@ -815,21 +894,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   }
 
   /// 見た目の編集（強度・回転・リサイズ）用に現在時刻の基準を取得する。
-  /// [record] が true（キャンバス上のジェスチャ操作）で再生中なら、経路と
-  /// 同じ「記録」として扱い、基準が1つだけでも現在時刻に点を作って
-  /// サイズ・回転の時間変化を残す。スライダー等のパネル操作は値を試す
-  /// 用途が多いため記録にしない。
-  /// 記録以外で暗黙に新しい点が作られたときは、意図しない
-  /// キーフレーム化に気づけるよう通知する（記録中はバッジに任せる）
-  StylePoint _styleForEdit(MosaicLayer layer, Duration time,
-      {bool record = false}) {
-    final recording = record && _playing;
+  /// 再生中の操作でも記録（点の自動追加）にはしない。時間で記録するのは
+  /// 位置（経路）だけで、見た目はレイヤー単位の設定として扱う。
+  /// 基準が2つ以上あるレイヤーでは暗黙に新しい点が作られるため、
+  /// 意図しないキーフレーム化に気づけるよう作成時に通知する
+  StylePoint _styleForEdit(MosaicLayer layer, Duration time) {
     final countBefore = layer.styleKeyframes.length;
-    final style =
-        _getOrCreateStylePointAt(layer, time, forceAtTime: recording);
-    if (!recording &&
-        countBefore > 0 &&
-        layer.styleKeyframes.length > countBefore) {
+    final style = _getOrCreateStylePointAt(layer, time);
+    if (countBefore > 0 && layer.styleKeyframes.length > countBefore) {
       _showToast('${_fmtTime(style.time)} に基準を追加');
     }
     return style;
@@ -914,7 +986,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       final baseSize = _gestureBaseSize;
       if (baseRotation == null || baseSize == null) return;
       setState(() {
-        final style = _styleForEdit(layer, _currentTime, record: true);
+        final style = _styleForEdit(layer, _currentTime);
         var rotation = baseRotation + details.rotation;
         // 水平・垂直の近くではスナップして戻しやすくする
         const snapRad = 3 * math.pi / 180;
@@ -1065,7 +1137,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     }
 
     setState(() {
-      final style = _styleForEdit(layer, _currentTime, record: true);
+      final style = _styleForEdit(layer, _currentTime);
       // 中心固定なのでドラッグ量は2倍でサイズに反映（ハンドル追従）
       final newW = (style.size.width + imgDx * widthSign * 2)
           .clamp(20.0, _videoSize.width);
@@ -1399,10 +1471,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                         ? AppTheme.accentBright
                         : AppTheme.danger,
                     label: _gesturePointerCount >= 2
-                        ? (_playing
-                            ? 'サイズ・回転を記録中 · '
-                                '${selectedLayer.styleKeyframes.length}点'
-                            : 'サイズ・回転を調整中')
+                        ? 'サイズ・回転を調整中'
                         : '経路を記録中 · ${selectedLayer.pathKeyframes.length}点',
                   ),
                 if (_toast != null) ...[
@@ -1418,23 +1487,26 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
         ),
         // 出力プレビューは全UIの最前面に重ねる
         if (_showingPreview && _videoController != null)
-          VideoPreviewOverlay(
-            controller: _videoController!,
-            layers: _project.layers,
-            videoSize: _videoSize,
-            currentTime: _currentTime,
-            totalDuration: _totalDuration,
-            isPlaying: _playing,
-            isLoading: _playLoading,
-            playbackSpeed: _playbackSpeed,
-            onTogglePlay: _togglePlayPause,
-            onSeek: _seekTo,
-            onSpeedChanged: _setPlaybackSpeed,
-            isMuted: _muted,
-            onToggleMute: _toggleMute,
-            onScrubStart: _onScrubStart,
-            onScrubEnd: _onScrubEnd,
-            onClose: _closePreview,
+          ListenableBuilder(
+            listenable: _frameTick,
+            builder: (context, _) => VideoPreviewOverlay(
+              controller: _videoController!,
+              layers: _project.layers,
+              videoSize: _videoSize,
+              currentTime: _currentTime,
+              totalDuration: _totalDuration,
+              isPlaying: _playing,
+              isLoading: _playLoading,
+              playbackSpeed: _playbackSpeed,
+              onTogglePlay: _togglePlayPause,
+              onSeek: _seekTo,
+              onSpeedChanged: _setPlaybackSpeed,
+              isMuted: _muted,
+              onToggleMute: _toggleMute,
+              onScrubStart: _onScrubStart,
+              onScrubEnd: _onScrubEnd,
+              onClose: _closePreview,
+            ),
           ),
       ],
     );
@@ -1456,7 +1528,15 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     }
   }
 
+  /// 再生中は推定時刻が進むたびにキャンバスだけを再構築する
   Widget _buildCanvas() {
+    return ListenableBuilder(
+      listenable: _frameTick,
+      builder: (context, _) => _buildCanvasContent(),
+    );
+  }
+
+  Widget _buildCanvasContent() {
     return LayoutBuilder(
       builder: (context, constraints) {
         final canvasSize =

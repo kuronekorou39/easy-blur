@@ -149,10 +149,10 @@ class MosaicLayer {
   static const Duration pointMatchTolerance = Duration(milliseconds: 150);
 
   /// キャンバスのドラッグ記録で経路点を新規作成する時間間隔。
-  /// 大きすぎると低速再生時のドラッグが1点に潰れて経路が前倒しになる
-  /// （0.1倍速では実時間の1/10しか進まないため）。60ms なら
-  /// 0.1秒送りでの位置修正とも干渉しない
-  static const Duration dragRecordTolerance = Duration(milliseconds: 60);
+  /// およそ1コマ（30fps）分。これより広いと、あるコマに合わせた位置が
+  /// 次のコマを追う指の位置で上書きされ、経路が前倒しになる
+  /// （低速再生では1コマが長く表示されるぶん顕著になる）
+  static const Duration dragRecordTolerance = Duration(milliseconds: 33);
 
   /// 指定時刻でレイヤーがアクティブ（表示対象）かどうか。
   /// [activeMargin] のぶん前後に広げて判定する
