@@ -114,12 +114,18 @@ jobs:
           fi
           flutter build ios --release --no-codesign ${EXTRA_ARGS}
 
+      # ファイル名にはバージョンを付ける。タグならタグ、手動実行なら pubspec の値
       - name: Create IPA
         working-directory: easy_blur_app
         run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="v$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '' | cut -d+ -f1)"
+          fi
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
-          zip -r easy-blur-${{ github.ref_name }}.ipa Payload
+          zip -r "easy-blur-ios-${VERSION}.ipa" Payload
 
       - name: Attach IPA to release
         if: startsWith(github.ref, 'refs/tags/v')

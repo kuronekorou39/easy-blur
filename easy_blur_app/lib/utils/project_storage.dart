@@ -48,11 +48,14 @@ class ProjectStorage {
   }
 
   /// ピッカーが返したメディアをアプリの保存領域へ取り込み、新しいパスを返す。
+  /// 元のファイル名を一覧の表示や保存時の名前に使うので、プロジェクトごとの
+  /// フォルダに元の名前のまま置く。
   /// 同じストレージ内なので通常は rename（即時）で済み、できないときだけ
   /// コピーする
   static Future<String> importMedia(String sourcePath, String projectId) async {
-    final dir = await _mediaDir();
-    final dest = p.join(dir.path, '$projectId${p.extension(sourcePath)}');
+    final dir = Directory(p.join((await _mediaDir()).path, projectId));
+    await dir.create(recursive: true);
+    final dest = p.join(dir.path, p.basename(sourcePath));
     if (p.equals(sourcePath, dest)) return dest;
     final source = File(sourcePath);
     try {
@@ -74,8 +77,9 @@ class ProjectStorage {
     final mediaDir = await _mediaDir();
     if (p.isWithin(mediaDir.path, project.mediaPath)) return;
     // iOS ではアプリの更新などで保存領域の絶対パスが変わる。保存領域の
-    // 同名ファイルが残っていれば、そちらを指し直す
-    final relocated = p.join(mediaDir.path, p.basename(project.mediaPath));
+    // 同じ場所にファイルが残っていれば、そちらを指し直す
+    final relocated = p.join(
+        mediaDir.path, project.id, p.basename(project.mediaPath));
     if (!await File(project.mediaPath).exists() &&
         await File(relocated).exists()) {
       project.mediaPath = relocated;
@@ -204,5 +208,7 @@ class ProjectStorage {
       final media = File(project.mediaPath);
       if (await media.exists()) await media.delete();
     }
+    final ownDir = Directory(p.join(mediaDir.path, id));
+    if (await ownDir.exists()) await ownDir.delete(recursive: true);
   }
 }
