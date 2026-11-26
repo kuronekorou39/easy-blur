@@ -121,7 +121,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME}"
           else
-            VERSION="v$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '' | cut -d+ -f1)"
+            VERSION="v$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]' | cut -d+ -f1)"
           fi
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
