@@ -33,6 +33,10 @@ class LayerPanel extends StatefulWidget {
   final ValueChanged<int>? onClearMotionAfter;
   final ValueChanged<int>? onClearMotion;
 
+  /// 動きの軌跡をキャンバスに表示するか
+  final bool showPath;
+  final ValueChanged<bool>? onShowPathChanged;
+
   const LayerPanel({
     super.key,
     required this.layers,
@@ -58,6 +62,8 @@ class LayerPanel extends StatefulWidget {
     this.onSeekTo,
     this.onClearMotionAfter,
     this.onClearMotion,
+    this.showPath = false,
+    this.onShowPathChanged,
   });
 
   @override
@@ -270,6 +276,8 @@ class _LayerPanelState extends State<LayerPanel> {
             onClearMotion: widget.onClearMotion == null
                 ? null
                 : () => widget.onClearMotion!(index),
+            showPath: widget.showPath,
+            onShowPathChanged: widget.onShowPathChanged,
           );
         },
       ),
@@ -306,6 +314,9 @@ class _LayerTile extends StatelessWidget {
   final ValueChanged<Duration>? onSeekTo;
   final VoidCallback? onClearMotionAfter;
   final VoidCallback? onClearMotion;
+  /// 動きの軌跡をキャンバスに表示するか
+  final bool showPath;
+  final ValueChanged<bool>? onShowPathChanged;
 
   const _LayerTile({
     super.key,
@@ -335,6 +346,8 @@ class _LayerTile extends StatelessWidget {
     this.onSeekTo,
     this.onClearMotionAfter,
     this.onClearMotion,
+    this.showPath = false,
+    this.onShowPathChanged,
   });
 
   IconData get _typeIcon {
@@ -913,6 +926,8 @@ class _LayerTile extends StatelessWidget {
               onSeekTo: onSeekTo,
               onClearMotionAfter: onClearMotionAfter,
               onClearMotion: onClearMotion,
+              showPath: showPath,
+              onShowPathChanged: onShowPathChanged,
               isActive: layer.isStrictlyActiveAt(currentTime!),
             )
           else
@@ -1310,6 +1325,8 @@ class _TimeRangeControl extends StatelessWidget {
   final ValueChanged<Duration>? onSeekTo;
   final VoidCallback? onClearMotionAfter;
   final VoidCallback? onClearMotion;
+  final bool showPath;
+  final ValueChanged<bool>? onShowPathChanged;
   final bool isActive;
 
   const _TimeRangeControl({
@@ -1323,6 +1340,8 @@ class _TimeRangeControl extends StatelessWidget {
     required this.onSeekTo,
     required this.onClearMotionAfter,
     required this.onClearMotion,
+    required this.showPath,
+    required this.onShowPathChanged,
     required this.isActive,
   });
 
@@ -1420,6 +1439,12 @@ class _TimeRangeControl extends StatelessWidget {
                 ),
               ),
             ),
+            if (onShowPathChanged != null)
+              _PathVisibilityToggle(
+                shown: showPath,
+                enabled: hasMotion,
+                onChanged: onShowPathChanged!,
+              ),
           ],
         ),
         const SizedBox(height: 6),
@@ -1451,6 +1476,62 @@ class _TimeRangeControl extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// 動きの軌跡（線）をキャンバスに表示するかの切替
+class _PathVisibilityToggle extends StatelessWidget {
+  final bool shown;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  const _PathVisibilityToggle({
+    required this.shown,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = shown ? AppTheme.accentBright : AppTheme.textMuted;
+    return GestureDetector(
+      onTap: enabled ? () => onChanged(!shown) : null,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedOpacity(
+        duration: AppTheme.animFast,
+        opacity: enabled ? 1.0 : 0.35,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 32),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: shown ? 0.18 : 0.08),
+            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+            border: Border.all(color: color.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                shown
+                    ? Icons.timeline_rounded
+                    : Icons.visibility_off_rounded,
+                size: 14,
+                color: color,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                shown ? '軌跡を表示中' : '軌跡を表示',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

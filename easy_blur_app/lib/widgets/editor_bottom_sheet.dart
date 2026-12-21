@@ -36,6 +36,10 @@ class EditorBottomSheet extends StatefulWidget {
   final ValueChanged<int>? onClearMotionAfter;
   final ValueChanged<int>? onClearMotion;
 
+  /// 動きの軌跡をキャンバスに表示するか
+  final bool showPath;
+  final ValueChanged<bool>? onShowPathChanged;
+
   const EditorBottomSheet({
     super.key,
     required this.selectedLayer,
@@ -62,6 +66,8 @@ class EditorBottomSheet extends StatefulWidget {
     this.onSeekTo,
     this.onClearMotionAfter,
     this.onClearMotion,
+    this.showPath = false,
+    this.onShowPathChanged,
   });
 
   @override
@@ -171,6 +177,8 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
                           onSeekTo: widget.onSeekTo,
                           onClearMotionAfter: widget.onClearMotionAfter,
                           onClearMotion: widget.onClearMotion,
+                          showPath: widget.showPath,
+                          onShowPathChanged: widget.onShowPathChanged,
                         ),
                       ),
                     SizedBox(height: bottomInset > 0 ? bottomInset : 0),

@@ -34,6 +34,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   VideoPlayerController? _videoController;
   bool _loading = true;
   String? _loadError;
+
+  /// 再生を指示しているか（ユーザーの意図）。プレーヤーの isPlaying は
+  /// シーク直後のデコード待ちでも false になるため、そのまま写さない
   bool _playing = false;
   bool _saving = false;
   double _saveProgress = 0.0;
@@ -96,8 +99,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   // 再生開始のバッファリング表示
   bool _playLoading = false;
-  Duration _playStartPos = Duration.zero;
-  Timer? _playLoadingTimeout;
+
+  // シーク完了の判定にバッファリング通知を使えるか。通知が終わらない
+  // 環境を検出したら以後は待たない
+  bool _bufferingSignalUsable = true;
+  static const int _seekSettleTimeoutMs = 5000;
+
+  // 選択中レイヤーの動きの軌跡をキャンバスに表示するか
+  bool _showPath = false;
 
   // 編集履歴（Undo/Redo）
   final ProjectHistory _history = ProjectHistory();
@@ -249,37 +258,35 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       if (!mounted) return;
       // 取得中にシークやスクラブが始まっていたら破棄
       if (_seeking || _pendingSeek != null || _scrubbing) return;
-      final nowPlaying = ctrl.value.isPlaying;
+      final actuallyPlaying = ctrl.value.isPlaying;
+      final advancing = pos != _lastPolledPos;
 
-      // 再生したまま終端に到達して止まったことを記録する
+      var playing = _playing;
       if (_playing &&
-          !nowPlaying &&
+          !actuallyPlaying &&
+          !_resumeAfterScrub &&
           _totalDuration > Duration.zero &&
           pos >= _totalDuration - const Duration(milliseconds: 300)) {
+        // 再生したまま終端に到達して止まった
         _autoStoppedAtEnd = true;
+        playing = false;
+      } else if (!_playing && actuallyPlaying && advancing) {
+        // 指示と食い違って実際に再生が進んでいる場合は表示を合わせる
+        playing = true;
       }
 
-      // 再生ローディング解除条件（いずれか）:
-      //   - isPlaying が true になった
-      //   - position が開始位置より進んだ
-      // isBuffering は環境によって常に true のケースがあるため使わない
-      bool newPlayLoading = _playLoading;
-      if (_playLoading) {
-        final progressed =
-            pos.inMilliseconds > _playStartPos.inMilliseconds + 30;
-        if (nowPlaying || progressed) {
-          newPlayLoading = false;
-        }
-      }
+      // 指示は出ているが映像が進んでいない間（シーク直後のデコード待ち
+      // など）は、停止ではなく処理中として表示する
+      final playLoading = playing && !actuallyPlaying && !advancing;
 
-      final time = _syncClock(pos, nowPlaying);
+      final time = _syncClock(pos, playing);
       if (time != _currentTime ||
-          nowPlaying != _playing ||
-          newPlayLoading != _playLoading) {
+          playing != _playing ||
+          playLoading != _playLoading) {
         setState(() {
           _currentTime = time;
-          _playing = nowPlaying;
-          _playLoading = newPlayLoading;
+          _playing = playing;
+          _playLoading = playLoading;
         });
       }
     } finally {
@@ -292,7 +299,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     ProjectStorage.flush(_project);
     _historyPushTimer?.cancel();
     _positionTimer?.cancel();
-    _playLoadingTimeout?.cancel();
     _toastTimer?.cancel();
     _clockTicker.dispose();
     _frameTick.dispose();
@@ -349,10 +355,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   void _togglePlayPause() {
     final ctrl = _videoController;
     if (ctrl == null) return;
-    _playLoadingTimeout?.cancel();
     _resumeAfterScrub = false; // 手動操作が最優先
     _autoStoppedAtEnd = false;
-    if (ctrl.value.isPlaying) {
+    if (_playing) {
       ctrl.pause();
       _stopClock();
       setState(() {
@@ -369,7 +374,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       setState(() {
         _playing = true;
         _playLoading = true;
-        _playStartPos = atEnd ? Duration.zero : _currentTime;
       });
       if (atEnd) {
         _resumeAfterScrub = true; // 巻き戻し完了後に play する
@@ -380,26 +384,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       } else {
         ctrl.play();
       }
-      _schedulePlayLoadingClear();
     }
-  }
-
-  /// 再生ローディング表示の強制解除タイマー。
-  /// シーク処理が続いている間は解除せず、スピナーで「処理中」を伝える
-  void _schedulePlayLoadingClear() {
-    _playLoadingTimeout = Timer(
-      const Duration(milliseconds: 1500),
-      () {
-        if (!mounted) return;
-        if (_seeking || _pendingSeek != null || _resumeAfterScrub) {
-          _schedulePlayLoadingClear();
-          return;
-        }
-        if (_playLoading) {
-          setState(() => _playLoading = false);
-        }
-      },
-    );
   }
 
   void _setPlaybackSpeed(double speed) {
@@ -467,10 +452,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           ..reset()
           ..start();
         await ctrl.seekTo(next);
+        final settled = await _waitSeekSettled(ctrl);
         // シークの重さはキーフレーム間隔に依存するため、
         // 2秒以上離れた位置へのシークだけをサンプルとして採用する
+        //（次のシークに割り込まれた分は所要時間が分からないので除く）
         final distMs = (next - before).inMilliseconds.abs();
-        if (distMs >= 2000) {
+        if (settled && distMs >= 2000) {
           _maxSeekCostMs =
               math.max(_maxSeekCostMs, sw.elapsedMilliseconds);
         }
@@ -481,13 +468,33 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }
   }
 
+  /// シーク後、目的のフレームが出るまで待つ。途中で次のシークが
+  /// 入ったら待つのをやめて false を返す。
+  /// Android の seekTo は指示を出した時点で返るため、完了は
+  /// バッファリング状態の通知で判断する
+  Future<bool> _waitSeekSettled(VideoPlayerController ctrl) async {
+    if (!_bufferingSignalUsable) return true;
+    // バッファリング開始の通知が届くまでの猶予
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final sw = Stopwatch()..start();
+    while (mounted && ctrl.value.isBuffering) {
+      if (_pendingSeek != null) return false;
+      if (sw.elapsedMilliseconds > _seekSettleTimeoutMs) {
+        _bufferingSignalUsable = false;
+        return true;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+    return true;
+  }
+
   /// スクラブ開始: 再生中なら一時停止（重いシークと再生の競合を防ぐ）
   void _onScrubStart() {
     _scrubbing = true;
     final ctrl = _videoController;
     if (ctrl == null) return;
     _stopClock();
-    if (ctrl.value.isPlaying) {
+    if (_playing) {
       _resumeAfterScrub = true;
       ctrl.pause();
       setState(() => _playing = false);
@@ -1037,10 +1044,13 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       return;
     }
 
-    if (_videoController!.value.isPlaying) {
-      _videoController!.pause();
-      setState(() => _playing = false);
-    }
+    _resumeAfterScrub = false;
+    _videoController!.pause();
+    _stopClock();
+    setState(() {
+      _playing = false;
+      _playLoading = false;
+    });
 
     setState(() {
       _saving = true;
@@ -1264,6 +1274,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       onSeekTo: _seekTo,
       onClearMotionAfter: _clearMotionAfter,
       onClearMotion: _clearMotion,
+      showPath: _showPath,
+      onShowPathChanged: (v) => setState(() => _showPath = v),
     );
 
     return Stack(
@@ -1481,7 +1493,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       onGestureEnd: _onLayerGestureEnd,
                     ),
               // 選択中レイヤーの記録済みの動き（表示のみ）
-              if (!_saving && _selectedPathLayer != null)
+              if (!_saving && _showPath && _selectedPathLayer != null)
                 PathOverlay(
                   key: ValueKey('path_${_selectedPathLayer!.id}'),
                   pathKeyframes: _selectedPathLayer!.pathKeyframes,
