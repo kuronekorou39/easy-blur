@@ -6,22 +6,19 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../models/models.dart';
+import 'video_processor_channel.dart';
 
 /// Android ネイティブ (Kotlin + MediaCodec + OpenGL) でモザイクを焼き込んだ動画を出力
 class VideoExporter {
-  static const _channel =
-      MethodChannel('com.easyblur.easy_blur_app/video_processor');
+  static const _channel = VideoProcessorChannel.channel;
 
   static final _progressController = StreamController<double>.broadcast();
   static bool _listenerRegistered = false;
 
   static void _registerListener() {
     if (_listenerRegistered) return;
-    _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onProgress') {
-        final v = (call.arguments as num).toDouble();
-        _progressController.add(v);
-      }
+    VideoProcessorChannel.listen('onProgress', (arguments) {
+      _progressController.add((arguments as num).toDouble());
     });
     _listenerRegistered = true;
   }
