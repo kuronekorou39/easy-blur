@@ -6,6 +6,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:gal/gal.dart';
 import 'package:video_player/video_player.dart';
 import '../models/models.dart';
+import '../utils/face_scanner.dart';
+import '../utils/face_track_builder.dart';
 import '../utils/project_history.dart';
 import '../utils/project_storage.dart';
 import '../utils/theme.dart';
@@ -145,6 +147,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   /// 左パネルのときは使わない
   VideoViewMode get _effectiveViewMode =>
       _useSidePanel ? VideoViewMode.shrink : _viewMode;
+
+  // 顔の自動検出の進捗（0.0〜1.0）。実行中でなければ null
+  double? _faceScanProgress;
 
   // 選択中レイヤーの動きの軌跡をキャンバスに表示するか
   bool _showPath = false;
@@ -690,6 +695,69 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     setState(() => layer.clearMotion(_currentTime));
     _scheduleSave();
     _showToast('動きを消しました（今の位置で固定）');
+  }
+
+  /// 動画全体から顔を検出し、人物ごとに動きの付いたレイヤーを追加する。
+  /// 検出は端末内で行う。漏れや誤検出があるため、結果は通常のレイヤー
+  /// として追加し、そのまま手で直せるようにする
+  Future<void> _detectFaces() async {
+    final ctrl = _videoController;
+    if (ctrl == null || _saving || _faceScanProgress != null) return;
+
+    _resumeAfterScrub = false;
+    ctrl.pause();
+    _stopClock();
+    setState(() {
+      _playing = false;
+      _playLoading = false;
+      _faceScanProgress = 0;
+    });
+
+    try {
+      final samples = await FaceScanner.scan(
+        videoPath: _project.mediaPath,
+        videoSize: _videoSize,
+        onProgress: (v) {
+          if (mounted) setState(() => _faceScanProgress = v);
+        },
+      );
+      if (!mounted) return;
+      final layers = FaceTrackBuilder.build(
+        samples: samples,
+        videoSize: _videoSize,
+        interval: FaceScanner.defaultInterval,
+        videoDuration: _totalDuration,
+      );
+      if (layers.isEmpty) {
+        _showToast('顔は見つかりませんでした');
+        return;
+      }
+      // 検出を繰り返しても名前が重ならないよう、既存の続きから番号を振る
+      const namePrefix = '顔 ';
+      final existing = _project.layers
+          .where((l) => l.name.startsWith(namePrefix))
+          .length;
+      setState(() {
+        for (int i = 0; i < layers.length; i++) {
+          layers[i].name = '$namePrefix${existing + i + 1}';
+        }
+        _project.layers.addAll(layers);
+      });
+      _scheduleSave();
+      _showToast('顔のレイヤーを ${layers.length} 件追加しました');
+    } on FaceScanCancelledException {
+      // ユーザーによる中止。何も追加しない
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(
+        icon: Icons.error_outline_rounded,
+        message: '顔の検出に失敗しました',
+        detail: e.toString(),
+        color: AppTheme.danger,
+      );
+    } finally {
+      if (mounted) setState(() => _faceScanProgress = null);
+    }
   }
 
   Future<void> _deleteLayer(int index) async {
@@ -1349,6 +1417,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             onBarAngleChanged: _onBarAngleChanged,
             onSelectLayer: _selectLayer,
             onAddLayer: _addLayer,
+            onDetectFaces: FaceScanner.isSupported ? _detectFaces : null,
             onDeleteLayer: _deleteLayer,
             onToggleVisibility: _toggleVisibility,
             onToggleLocked: _toggleLocked,
@@ -1368,6 +1437,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         ? LayerSidePanel(
             layerCount: _project.layers.length,
             onAdd: _addLayer,
+            onDetectFaces: FaceScanner.isSupported ? _detectFaces : null,
             onClose: () => setState(() => _sidePanelOpen = false),
             child: LayerPanel(
               layers: _project.layers,
@@ -1518,6 +1588,13 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             ),
           ),
         ),
+        if (_faceScanProgress != null)
+          Positioned.fill(
+            child: _FaceScanOverlay(
+              progress: _faceScanProgress!,
+              onCancel: FaceScanner.cancel,
+            ),
+          ),
         // 出力プレビューは全UIの最前面に重ねる
         if (_showingPreview && _videoController != null)
           ListenableBuilder(
@@ -1709,6 +1786,61 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           ),
         );
       },
+    );
+  }
+}
+
+/// 顔の検出中に画面全体へ重ねる進捗表示（中止できる）
+class _FaceScanOverlay extends StatelessWidget {
+  final double progress;
+  final VoidCallback onCancel;
+
+  const _FaceScanOverlay({required this.progress, required this.onCancel});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.black.withValues(alpha: 0.75),
+      alignment: Alignment.center,
+      child: SizedBox(
+        width: 240,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('顔を検出中', style: AppTheme.textHeader),
+            const SizedBox(height: 6),
+            Text(
+              '${(progress * 100).toStringAsFixed(0)}%',
+              style: AppTheme.textBody.copyWith(
+                color: AppTheme.accentBright,
+                fontWeight: FontWeight.w700,
+                fontSize: 22,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: progress > 0 ? progress : null,
+                backgroundColor: AppTheme.bgHover,
+                color: AppTheme.accent,
+                minHeight: 6,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '動画を端末内で解析しています。\n結果はレイヤーとして追加され、あとから直せます',
+              style: AppTheme.textCaption,
+            ),
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(onPressed: onCancel, child: const Text('中止')),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../utils/theme.dart';
 import 'layer_panel.dart';
+import 'layer_side_panel.dart';
 
 /// シングルパネル型ボトムシート
 /// 各レイヤーが展開式プロパティを持つため、タブ構造は不要。
@@ -36,6 +37,9 @@ class EditorBottomSheet extends StatefulWidget {
   final ValueChanged<int>? onClearMotionAfter;
   final ValueChanged<int>? onClearMotion;
 
+  /// 顔の自動検出（対応していない場合は null でボタンを出さない）
+  final VoidCallback? onDetectFaces;
+
   /// 動きの軌跡をキャンバスに表示するか
   final bool showPath;
   final ValueChanged<bool>? onShowPathChanged;
@@ -66,6 +70,7 @@ class EditorBottomSheet extends StatefulWidget {
     this.onSeekTo,
     this.onClearMotionAfter,
     this.onClearMotion,
+    this.onDetectFaces,
     this.showPath = false,
     this.onShowPathChanged,
   });
@@ -111,15 +116,14 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final screenH = MediaQuery.of(context).size.height;
 
-    final collapsedHeight = 66.0 + bottomInset;
+    final collapsedHeight = 68.0 + bottomInset;
     final expandedHeight = (screenH * 0.58).clamp(380.0, 620.0);
 
     return AnimatedBuilder(
       animation: _expandCtrl,
       builder: (context, _) {
         final t = Curves.easeOutCubic.transform(_expandCtrl.value);
-        final height =
-            collapsedHeight + (expandedHeight - collapsedHeight) * t;
+        final height = collapsedHeight + (expandedHeight - collapsedHeight) * t;
         return SizedBox(
           height: height,
           child: ClipRRect(
@@ -136,8 +140,9 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
                   ),
                   border: Border(
                     top: BorderSide(
-                        color: AppTheme.borderLight.withValues(alpha: 0.6),
-                        width: 0.5),
+                      color: AppTheme.borderLight.withValues(alpha: 0.6),
+                      width: 0.5,
+                    ),
                   ),
                   boxShadow: [
                     BoxShadow(
@@ -224,7 +229,11 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
   Widget _buildHeader() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-          AppTheme.spaceLg, 2, AppTheme.spaceSm, AppTheme.spaceSm),
+        AppTheme.spaceLg,
+        2,
+        AppTheme.spaceSm,
+        AppTheme.spaceSm,
+      ),
       child: Row(
         children: [
           Icon(
@@ -237,8 +246,7 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
           const SizedBox(width: 6),
           if (widget.layers.isNotEmpty)
             Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 7, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
               decoration: BoxDecoration(
                 color: AppTheme.bgHover,
                 borderRadius: BorderRadius.circular(8),
@@ -260,19 +268,17 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
               behavior: HitTestBehavior.opaque,
               child: Container(
                 padding: const EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 6),
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: AppTheme.bgHover.withValues(alpha: 0.6),
-                  borderRadius:
-                      BorderRadius.circular(AppTheme.radiusSmall),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      _expanded ? '閉じる' : '開く',
-                      style: AppTheme.textCaption,
-                    ),
+                    Text(_expanded ? '閉じる' : '開く', style: AppTheme.textCaption),
                     const SizedBox(width: 4),
                     AnimatedRotation(
                       duration: AppTheme.animFast,
@@ -288,6 +294,10 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
               ),
             ),
           const SizedBox(width: 6),
+          if (widget.onDetectFaces != null) ...[
+            DetectFacesButton(onTap: widget.onDetectFaces!),
+            const SizedBox(width: 6),
+          ],
           _AddButton(onTap: widget.onAddLayer),
         ],
       ),
@@ -312,9 +322,13 @@ class _AddButtonState extends State<_AddButton>
   void initState() {
     super.initState();
     _ctrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 120));
-    _scale = Tween(begin: 1.0, end: 0.9).animate(
-        CurvedAnimation(parent: _ctrl, curve: Curves.easeOut));
+      vsync: this,
+      duration: const Duration(milliseconds: 120),
+    );
+    _scale = Tween(
+      begin: 1.0,
+      end: 0.9,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOut));
   }
 
   @override
@@ -335,8 +349,7 @@ class _AddButtonState extends State<_AddButton>
       child: ScaleTransition(
         scale: _scale,
         child: Container(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: AppTheme.accent,
             borderRadius: BorderRadius.circular(AppTheme.radiusSmall),

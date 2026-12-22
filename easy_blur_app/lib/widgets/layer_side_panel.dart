@@ -9,6 +9,9 @@ class LayerSidePanel extends StatelessWidget {
   final VoidCallback onAdd;
   final VoidCallback onClose;
 
+  /// 顔の自動検出（対応していない場合は null でボタンを出さない）
+  final VoidCallback? onDetectFaces;
+
   /// レイヤー一覧（LayerPanel）
   final Widget child;
 
@@ -17,6 +20,7 @@ class LayerSidePanel extends StatelessWidget {
     required this.layerCount,
     required this.onAdd,
     required this.onClose,
+    this.onDetectFaces,
     required this.child,
   });
 
@@ -40,11 +44,18 @@ class LayerSidePanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
             child: Row(
               children: [
-                const Icon(Icons.layers_rounded,
-                    size: 16, color: AppTheme.accentBright),
+                const Icon(
+                  Icons.layers_rounded,
+                  size: 16,
+                  color: AppTheme.accentBright,
+                ),
                 const SizedBox(width: 6),
                 Text('$layerCount', style: AppTheme.textBodyStrong),
                 const Spacer(),
+                if (onDetectFaces != null) ...[
+                  DetectFacesButton(onTap: onDetectFaces!, showLabel: false),
+                  const SizedBox(width: 6),
+                ],
                 GestureDetector(
                   onTap: onAdd,
                   behavior: HitTestBehavior.opaque,
@@ -53,14 +64,12 @@ class LayerSidePanel extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       color: AppTheme.accent,
-                      borderRadius:
-                          BorderRadius.circular(AppTheme.radiusSmall),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.add_rounded,
-                            size: 16, color: Colors.white),
+                        Icon(Icons.add_rounded, size: 16, color: Colors.white),
                         SizedBox(width: 4),
                         Text(
                           '追加',
@@ -80,8 +89,11 @@ class LayerSidePanel extends StatelessWidget {
                   child: const SizedBox(
                     width: 40,
                     height: 40,
-                    child: Icon(Icons.chevron_left_rounded,
-                        size: 22, color: AppTheme.textSecondary),
+                    child: Icon(
+                      Icons.chevron_left_rounded,
+                      size: 22,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
               ],
@@ -126,8 +138,11 @@ class LayerSidePanelTab extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.layers_rounded,
-                size: 20, color: AppTheme.accentBright),
+            const Icon(
+              Icons.layers_rounded,
+              size: 20,
+              color: AppTheme.accentBright,
+            ),
             const SizedBox(height: 4),
             Text(
               '$layerCount',
@@ -138,9 +153,59 @@ class LayerSidePanelTab extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            const Icon(Icons.chevron_right_rounded,
-                size: 18, color: AppTheme.textMuted),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: AppTheme.textMuted,
+            ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 顔を自動検出してレイヤーを作る操作のボタン
+class DetectFacesButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  /// 幅に余裕がないとき（左パネル）はアイコンだけにする
+  final bool showLabel;
+
+  const DetectFacesButton({
+    super.key,
+    required this.onTap,
+    this.showLabel = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '顔を検出してレイヤーを追加',
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: AppTheme.bgHover.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.face_rounded,
+                size: 16,
+                color: AppTheme.textSecondary,
+              ),
+              if (showLabel) ...[
+                const SizedBox(width: 4),
+                Text('顔検出', style: AppTheme.textCaption),
+              ],
+            ],
+          ),
         ),
       ),
     );
