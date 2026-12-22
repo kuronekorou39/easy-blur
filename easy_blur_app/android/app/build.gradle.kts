@@ -54,3 +54,8 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // 顔検出（モデル同梱版。Play Services からのモデル取得を行わず端末内で完結する）
+    implementation("com.google.mlkit:face-detection:16.1.7")
+}
