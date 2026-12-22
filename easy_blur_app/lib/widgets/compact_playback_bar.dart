@@ -94,9 +94,8 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
     2.0,
   ];
 
-  /// 上段の左右スロット幅。同じ固定幅にすることでスライダーが
-  /// 画面中央に揃う（右スロットは総時間 + ズームチップが入る幅）
-  static const double _sideSlotWidth = 96;
+  /// シークバーのつまみ周りの余白（トラックが左右に寄る量）
+  static const double _trackInset = 18;
 
   /// ズーム倍率の選択肢
   static const List<double> _zoomOptions = [1, 2, 5, 10];
@@ -107,106 +106,81 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
     widget.onSeek(Duration(milliseconds: newMs));
   }
 
-  /// 指定ボタン位置から選択メニューを開く（スキップ・速度・ズーム共用）
-  Future<void> _showOptionMenu<T extends Object>({
-    required BuildContext buttonContext,
-    required List<T> options,
-    required T current,
-    required String Function(T) format,
-    required ValueChanged<T> onSelected,
-  }) async {
-    final renderObject = buttonContext.findRenderObject();
-    if (renderObject is! RenderBox) return;
-    final overlay =
-        Overlay.of(buttonContext).context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-
-    final position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        renderObject.localToGlobal(Offset.zero, ancestor: overlay),
-        renderObject.localToGlobal(
-            renderObject.size.bottomRight(Offset.zero),
-            ancestor: overlay),
-      ),
-      Offset.zero & overlay.size,
-    );
-
-    final selected = await showMenu<T>(
-      context: buttonContext,
-      position: position,
-      color: AppTheme.bgElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
-        side: BorderSide(
-          color: AppTheme.borderLight.withValues(alpha: 0.5),
+  /// 再生の設定（速度・スキップ幅・シークバーの拡大・音声）を開く。
+  /// 常に必要な操作ではないので、バーには出さずここにまとめる
+  Future<void> _showSettings() async {
+    var speed = widget.playbackSpeed;
+    var muted = widget.isMuted;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.sheetBackground,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTheme.sheetRadius),
         ),
       ),
-      items: options.map((option) {
-        final isCurrent = option == current;
-        return PopupMenuItem<T>(
-          value: option,
-          child: Row(
-            children: [
-              Icon(
-                isCurrent
-                    ? Icons.check_rounded
-                    : Icons.circle_outlined,
-                size: 16,
-                color: isCurrent
-                    ? AppTheme.accentBright
-                    : AppTheme.textMuted.withValues(alpha: 0.5),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                format(option),
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-                  color: isCurrent
-                      ? AppTheme.accentBright
-                      : AppTheme.textPrimary,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.onSpeedChanged != null)
+                  _SettingRow<double>(
+                    label: '再生速度',
+                    options: _speedOptions,
+                    current: speed,
+                    format: _formatSpeed,
+                    onSelected: (v) {
+                      widget.onSpeedChanged!(v);
+                      setSheetState(() => speed = v);
+                    },
+                  ),
+                _SettingRow<int>(
+                  label: 'スキップ幅',
+                  options: _skipOptions,
+                  current: _skipMs,
+                  format: _formatSkip,
+                  onSelected: (v) {
+                    setState(() => _skipMs = v);
+                    setSheetState(() {});
+                  },
                 ),
-              ),
-            ],
+                _SettingRow<double>(
+                  label: 'シークバーの拡大',
+                  options: _zoomOptions,
+                  current: _zoom,
+                  format: (z) => '×${z.toInt()}',
+                  onSelected: (v) {
+                    setState(() {
+                      _zoom = v;
+                      // 倍率変更時は再生位置中心に窓を取り直す
+                      _winStartMs = null;
+                    });
+                    setSheetState(() {});
+                  },
+                ),
+                if (widget.onToggleMute != null)
+                  _SettingRow<bool>(
+                    label: '音声',
+                    options: const [false, true],
+                    current: muted,
+                    format: (m) => m ? 'ミュート' : 'あり',
+                    onSelected: (v) {
+                      if (v != muted) widget.onToggleMute!();
+                      setSheetState(() => muted = v);
+                    },
+                  ),
+              ],
+            ),
           ),
-        );
-      }).toList(),
+        ),
+      ),
     );
-
-    if (selected != null && mounted) {
-      onSelected(selected);
-    }
   }
-
-  Future<void> _showSkipMenu(BuildContext buttonContext) =>
-      _showOptionMenu<int>(
-        buttonContext: buttonContext,
-        options: _skipOptions,
-        current: _skipMs,
-        format: _formatSkip,
-        onSelected: (ms) => setState(() => _skipMs = ms),
-      );
-
-  Future<void> _showSpeedMenu(BuildContext buttonContext) =>
-      _showOptionMenu<double>(
-        buttonContext: buttonContext,
-        options: _speedOptions,
-        current: widget.playbackSpeed,
-        format: _formatSpeed,
-        onSelected: (speed) => widget.onSpeedChanged?.call(speed),
-      );
-
-  Future<void> _showZoomMenu(BuildContext buttonContext) =>
-      _showOptionMenu<double>(
-        buttonContext: buttonContext,
-        options: _zoomOptions,
-        current: _zoom,
-        format: (z) => '×${z.toInt()}',
-        onSelected: (z) => setState(() {
-          _zoom = z;
-          _winStartMs = null; // 倍率変更時は再生位置中心に窓を取り直す
-        }),
-      );
 
   static String _formatSkip(int ms) {
     if (ms == 33) return '1コマ';
@@ -258,9 +232,11 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
         : 0.0;
 
     final label = _formatSkip(_skipMs);
+    final settingsActive =
+        widget.playbackSpeed != 1.0 || _zoom > 1.0 || widget.isMuted;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      padding: const EdgeInsets.only(top: 2, bottom: 8),
       decoration: BoxDecoration(
         color: AppTheme.bgSecondary.withValues(alpha: 0.4),
         border: Border(
@@ -272,41 +248,9 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 上段: [ミュート + 時刻] + プログレスバー + [総時間 + ズーム]。
-          // 左右を同じ固定幅のスロットにしてスライダーを中央に揃える
-          Row(
-            children: [
-              SizedBox(
-                width: _sideSlotWidth,
-                child: Row(
-                  children: [
-                    if (widget.onToggleMute != null) ...[
-                      _MuteButton(
-                        isMuted: widget.isMuted,
-                        onTap: widget.onToggleMute!,
-                        compact: true,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Flexible(
-                      child: Text(
-                        _formatTime(widget.currentTime,
-                            showFraction: true),
-                        overflow: TextOverflow.clip,
-                        maxLines: 1,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textPrimary,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
+          // シークバーは画面幅いっぱいに取る
+          SizedBox(
+            height: 36,
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
@@ -316,10 +260,10 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                         inactiveTrackColor: AppTheme.bgHover,
                         thumbColor: AppTheme.accent,
                         thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 6),
-                        trackHeight: 3,
+                            enabledThumbRadius: 8),
+                        trackHeight: 4,
                         overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 14),
+                            overlayRadius: _trackInset),
                         overlayColor:
                             AppTheme.accent.withValues(alpha: 0.15),
                       ),
@@ -342,9 +286,9 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                     // トラックの上の余白に重ねる。タッチはスライダーに透過
                     if (widget.layerStart != null)
                       Positioned(
-                        // つまみ半径ぶんトラックが内側に寄るのに合わせる
-                        left: 6,
-                        right: 6,
+                        // トラックが内側に寄るのに合わせる
+                        left: _trackInset,
+                        right: _trackInset,
                         top: 4,
                         height: 10,
                         child: IgnorePointer(
@@ -372,39 +316,13 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                       ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: _sideSlotWidth,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Text(
-                      _formatTime(widget.totalDuration),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppTheme.textMuted,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    _MenuChip(
-                      icon: Icons.zoom_in_rounded,
-                      label: '×${_zoom.toInt()}',
-                      isActive: _zoom > 1.0,
-                      compact: true,
-                      onTapMenu: _showZoomMenu,
-                    ),
-                  ],
-                ),
-              ),
-            ],
           ),
-          // ズーム中: 全体のどこを表示しているかを示すミニバー（タップでシーク）
           if (_zoom > 1.0 && totalMs > 0) ...[
             const SizedBox(height: 2),
-            SizedBox(
+            Container(
               height: 12,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: _trackInset),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final w = constraints.maxWidth;
@@ -470,44 +388,71 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
               ),
             ),
           ],
-          const SizedBox(height: 4),
-          // 下段: 戻る / 再生 / 進む（右端に速度。ミュートは上段左へ移動）
-          Row(
-            children: [
-              const Expanded(child: SizedBox()),
-              _SeekButton(
-                icon: Icons.fast_rewind_rounded,
-                label: label,
-                onTap: () => _seekBy(-_skipMs),
-                onLongPress: _showSkipMenu,
-              ),
-              const SizedBox(width: 16),
-              _PlayPauseButton(
-                isPlaying: widget.isPlaying,
-                isLoading: widget.isLoading,
-                onTap: widget.onTogglePlay,
-              ),
-              const SizedBox(width: 16),
-              _SeekButton(
-                icon: Icons.fast_forward_rounded,
-                label: label,
-                onTap: () => _seekBy(_skipMs),
-                onLongPress: _showSkipMenu,
-              ),
-              Expanded(
-                child: widget.onSpeedChanged == null
-                    ? const SizedBox()
-                    : Align(
-                        alignment: Alignment.centerRight,
-                        child: _MenuChip(
-                          icon: Icons.speed_rounded,
-                          label: _formatSpeed(widget.playbackSpeed),
-                          isActive: widget.playbackSpeed != 1.0,
-                          onTapMenu: _showSpeedMenu,
+          const SizedBox(height: 2),
+          // 操作は大きさで優先度を付ける: 再生 > スキップ > 時刻・設定
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _formatTime(widget.currentTime, showFraction: true),
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          color: AppTheme.textPrimary,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
-              ),
-            ],
+                      Text(
+                        '/ ${_formatTime(widget.totalDuration)}',
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textMuted,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _SkipButton(
+                  icon: Icons.fast_rewind_rounded,
+                  label: label,
+                  onTap: () => _seekBy(-_skipMs),
+                  onLongPress: _showSettings,
+                ),
+                const SizedBox(width: 14),
+                _PlayPauseButton(
+                  isPlaying: widget.isPlaying,
+                  isLoading: widget.isLoading,
+                  onTap: widget.onTogglePlay,
+                ),
+                const SizedBox(width: 14),
+                _SkipButton(
+                  icon: Icons.fast_forward_rounded,
+                  label: label,
+                  onTap: () => _seekBy(_skipMs),
+                  onLongPress: _showSettings,
+                ),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: _SettingsButton(
+                      label: _formatSpeed(widget.playbackSpeed),
+                      isMuted: widget.isMuted,
+                      isActive: settingsActive,
+                      onTap: _showSettings,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -578,136 +523,142 @@ class _LayerStripPainter extends CustomPainter {
   bool shouldRepaint(covariant _LayerStripPainter old) => true;
 }
 
-/// ミュート切替ボタン。ミュート中はアクセント表示
-class _MuteButton extends StatelessWidget {
-  final bool isMuted;
-  final VoidCallback onTap;
-  final bool compact;
-
-  const _MuteButton({
-    required this.isMuted,
-    required this.onTap,
-    this.compact = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: isMuted ? 'ミュート解除' : 'ミュート',
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Container(
-          width: compact ? 36 : 44,
-          height: compact ? 26 : 44,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: isMuted
-                ? AppTheme.accent.withValues(alpha: 0.22)
-                : AppTheme.bgHover.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-            border: Border.all(
-              color: isMuted
-                  ? AppTheme.accent.withValues(alpha: 0.6)
-                  : AppTheme.borderColor.withValues(alpha: 0.4),
-              width: isMuted ? 1.0 : 0.5,
-            ),
-          ),
-          child: Icon(
-            isMuted
-                ? Icons.volume_off_rounded
-                : Icons.volume_up_rounded,
-            size: compact ? 15 : 19,
-            color: isMuted
-                ? AppTheme.accentBright
-                : AppTheme.textPrimary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// メニュー付きチップボタン（速度・ズーム共用）。isActive でアクセント表示
-class _MenuChip extends StatelessWidget {
-  final IconData icon;
+/// 設定シートの1項目（見出し + 選択肢のチップ）
+class _SettingRow<T> extends StatelessWidget {
   final String label;
-  final bool isActive;
-  final bool compact;
-  final void Function(BuildContext) onTapMenu;
+  final List<T> options;
+  final T current;
+  final String Function(T) format;
+  final ValueChanged<T> onSelected;
 
-  const _MenuChip({
-    required this.icon,
+  const _SettingRow({
     required this.label,
-    required this.isActive,
-    required this.onTapMenu,
-    this.compact = false,
+    required this.options,
+    required this.current,
+    required this.format,
+    required this.onSelected,
   });
 
   @override
   Widget build(BuildContext context) {
-    final height = compact ? 26.0 : 44.0;
-    final iconSize = compact ? 13.0 : 16.0;
-    final fontSize = compact ? 10.0 : 11.0;
-    final hPad = compact ? 7.0 : 9.0;
-    return Builder(
-      builder: (ctx) => GestureDetector(
-        onTap: () => onTapMenu(ctx),
-        behavior: HitTestBehavior.opaque,
-        child: Container(
-          height: height,
-          padding: EdgeInsets.symmetric(horizontal: hPad),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: isActive
-                ? AppTheme.accent.withValues(alpha: 0.22)
-                : AppTheme.bgHover.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-            border: Border.all(
-              color: isActive
-                  ? AppTheme.accent.withValues(alpha: 0.6)
-                  : AppTheme.borderColor.withValues(alpha: 0.4),
-              width: isActive ? 1.0 : 0.5,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: AppTheme.textLabel),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              Icon(
-                icon,
-                size: iconSize,
-                color: isActive
-                    ? AppTheme.accentBright
-                    : AppTheme.textPrimary,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w700,
-                  color: isActive
-                      ? AppTheme.accentBright
-                      : AppTheme.textSecondary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              for (final option in options)
+                GestureDetector(
+                  onTap: () => onSelected(option),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    constraints:
+                        const BoxConstraints(minWidth: 52, minHeight: 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: option == current
+                          ? AppTheme.accent.withValues(alpha: 0.25)
+                          : AppTheme.bgHover.withValues(alpha: 0.5),
+                      borderRadius:
+                          BorderRadius.circular(AppTheme.radiusSmall),
+                      border: Border.all(
+                        color: option == current
+                            ? AppTheme.accent
+                            : Colors.transparent,
+                      ),
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text(
+                        format(option),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: option == current
+                              ? AppTheme.accentBright
+                              : AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 再生の設定を開くボタン。現在の速度を表示し、既定から変えている
+/// 設定があるときはアクセント表示にする
+class _SettingsButton extends StatelessWidget {
+  final String label;
+  final bool isMuted;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  const _SettingsButton({
+    required this.label,
+    required this.isMuted,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isActive ? AppTheme.accentBright : AppTheme.textSecondary;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: isActive
+              ? AppTheme.accent.withValues(alpha: 0.22)
+              : AppTheme.bgHover.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isMuted ? Icons.volume_off_rounded : Icons.tune_rounded,
+              size: 16,
+              color: color,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// シークボタン（短タップで1回送り、長押しでメニュー）
-class _SeekButton extends StatelessWidget {
+/// スキップボタン（タップで1回送り、長押しで設定を開く）
+class _SkipButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final void Function(BuildContext) onLongPress;
+  final VoidCallback onLongPress;
 
-  const _SeekButton({
+  const _SkipButton({
     required this.icon,
     required this.label,
     required this.onTap,
@@ -716,40 +667,28 @@ class _SeekButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Builder(
-      builder: (ctx) => GestureDetector(
-        onTap: onTap,
-        onLongPress: () => onLongPress(ctx),
-        behavior: HitTestBehavior.opaque,
-        child: Container(
-          width: 64,
-          height: 44,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AppTheme.bgHover.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-            border: Border.all(
-              color: AppTheme.borderColor.withValues(alpha: 0.4),
-              width: 0.5,
-            ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 18, color: AppTheme.textPrimary),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textSecondary,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
+    return GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 52,
+        height: 52,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 26, color: AppTheme.textPrimary),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textMuted,
+                height: 1.1,
+                fontFeatures: [FontFeature.tabularFigures()],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -773,10 +712,10 @@ class _PlayPauseButton extends StatelessWidget {
     if (isLoading) {
       icon = const SizedBox(
         key: ValueKey('loading'),
-        width: 20,
-        height: 20,
+        width: 26,
+        height: 26,
         child: CircularProgressIndicator(
-          strokeWidth: 2.4,
+          strokeWidth: 2.8,
           color: Colors.white,
         ),
       );
@@ -784,25 +723,25 @@ class _PlayPauseButton extends StatelessWidget {
       icon = Icon(
         isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
         key: ValueKey(isPlaying ? 'pause' : 'play'),
-        size: 24,
+        size: 36,
         color: Colors.white,
       );
     }
 
+    // 処理中でも押せるようにする（待ちの間に止めたいことがある）
     return GestureDetector(
-      onTap: isLoading ? null : onTap,
+      onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: AppTheme.animFast,
-        width: 52,
-        height: 44,
+      child: Container(
+        width: 64,
+        height: 64,
         decoration: BoxDecoration(
           color: AppTheme.accent,
-          borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+          shape: BoxShape.circle,
           boxShadow: [
             BoxShadow(
               color: AppTheme.accent.withValues(alpha: 0.45),
-              blurRadius: 12,
+              blurRadius: 14,
               spreadRadius: -2,
             ),
           ],

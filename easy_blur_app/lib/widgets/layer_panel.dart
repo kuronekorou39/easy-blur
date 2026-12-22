@@ -71,37 +71,21 @@ class LayerPanel extends StatefulWidget {
 }
 
 class _LayerPanelState extends State<LayerPanel> {
-  /// 展開中のレイヤーID
-  final Set<String> _expandedIds = {};
+  /// 詳細（形・回転・時間など）を開いているレイヤーID。
+  /// 開いて見えるのは選択中のレイヤーだけで、まず基本の項目
+  ///（効果・強度）を出し、詳細は必要なときに開く
+  final Set<String> _detailIds = {};
 
-  /// 「タイム」タブを表示中のレイヤーID（動画のみ。含まれなければ「見た目」タブ）
+  /// 「タイム」タブを表示中のレイヤーID（動画のみ。含まれなければ「形」タブ）
   final Set<String> _timeTabIds = {};
-
-  /// 前回のレイヤーID（新規追加検出用）
-  Set<String> _prevIds = {};
-
-  @override
-  void initState() {
-    super.initState();
-    _prevIds = widget.layers.map((l) => l.id).toSet();
-  }
 
   @override
   void didUpdateWidget(covariant LayerPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 削除されたレイヤーの状態は捨てる
     final currentIds = widget.layers.map((l) => l.id).toSet();
-    // 新規追加されたレイヤーは自動展開
-    final newIds = currentIds.difference(_prevIds);
-    if (newIds.isNotEmpty) {
-      _expandedIds.addAll(newIds);
-    }
-    // 削除されたレイヤーは展開状態から除去
-    final removedIds = _prevIds.difference(currentIds);
-    if (removedIds.isNotEmpty) {
-      _expandedIds.removeAll(removedIds);
-      _timeTabIds.removeAll(removedIds);
-    }
-    _prevIds = currentIds;
+    _detailIds.retainAll(currentIds);
+    _timeTabIds.retainAll(currentIds);
   }
 
   void _setTimeTab(String id, bool isTimeTab) {
@@ -114,13 +98,9 @@ class _LayerPanelState extends State<LayerPanel> {
     });
   }
 
-  void _toggleExpand(String id) {
+  void _toggleDetail(String id) {
     setState(() {
-      if (_expandedIds.contains(id)) {
-        _expandedIds.remove(id);
-      } else {
-        _expandedIds.add(id);
-      }
+      if (!_detailIds.remove(id)) _detailIds.add(id);
     });
   }
 
@@ -168,15 +148,9 @@ class _LayerPanelState extends State<LayerPanel> {
             ),
           ),
           const SizedBox(height: AppTheme.spaceLg),
-          Text(
-            'レイヤーがありません',
-            style: AppTheme.textBodyStrong,
-          ),
+          Text('レイヤーがありません', style: AppTheme.textBodyStrong),
           const SizedBox(height: 4),
-          Text(
-            '右上の「追加」ボタンからモザイクを作成',
-            style: AppTheme.textCaption,
-          ),
+          Text('右上の「追加」ボタンからモザイクを作成', style: AppTheme.textCaption),
         ],
       ),
     );
@@ -184,12 +158,14 @@ class _LayerPanelState extends State<LayerPanel> {
 
   Widget _buildLayerList({required bool bounded}) {
     return Theme(
-      data: ThemeData.dark().copyWith(
-        canvasColor: Colors.transparent,
-      ),
+      data: ThemeData.dark().copyWith(canvasColor: Colors.transparent),
       child: ReorderableListView.builder(
         padding: const EdgeInsets.fromLTRB(
-            AppTheme.spaceSm, 0, AppTheme.spaceSm, AppTheme.spaceLg),
+          AppTheme.spaceSm,
+          0,
+          AppTheme.spaceSm,
+          AppTheme.spaceLg,
+        ),
         buildDefaultDragHandles: false,
         shrinkWrap: !bounded,
         physics: bounded ? null : const ClampingScrollPhysics(),
@@ -204,12 +180,8 @@ class _LayerPanelState extends State<LayerPanel> {
                 color: Colors.transparent,
                 elevation: 10 * t,
                 shadowColor: Colors.black87,
-                borderRadius:
-                    BorderRadius.circular(AppTheme.radiusMedium),
-                child: Transform.scale(
-                  scale: 1.0 + 0.03 * t,
-                  child: child,
-                ),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+                child: Transform.scale(scale: 1.0 + 0.03 * t, child: child),
               );
             },
             child: child,
@@ -218,17 +190,17 @@ class _LayerPanelState extends State<LayerPanel> {
         itemBuilder: (context, index) {
           final layer = widget.layers[index];
           final isSelected = index == widget.selectedIndex;
-          final isExpanded = _expandedIds.contains(layer.id);
           return _LayerTile(
             key: ValueKey(layer.id),
             index: index,
             layer: layer,
             isSelected: isSelected,
-            isExpanded: isExpanded,
+            isDetailOpen: _detailIds.contains(layer.id),
+            onDetailToggle: () => _toggleDetail(layer.id),
             isTimeTab: _timeTabIds.contains(layer.id),
             onTimeTabChanged: (v) => _setTimeTab(layer.id, v),
-            onTap: () => widget.onSelect(index),
-            onExpandToggle: () => _toggleExpand(layer.id),
+            // 選択中のレイヤーだけが開く。もう一度押すと選択を外して閉じる
+            onTap: () => widget.onSelect(isSelected ? -1 : index),
             onToggleVisibility: () => widget.onToggleVisibility(index),
             onToggleLocked: () => widget.onToggleLocked(index),
             onDelete: () => widget.onDelete(index),
@@ -289,11 +261,11 @@ class _LayerTile extends StatelessWidget {
   final int index;
   final MosaicLayer layer;
   final bool isSelected;
-  final bool isExpanded;
+  final bool isDetailOpen;
+  final VoidCallback onDetailToggle;
   final bool isTimeTab;
   final ValueChanged<bool> onTimeTabChanged;
   final VoidCallback onTap;
-  final VoidCallback onExpandToggle;
   final VoidCallback onToggleVisibility;
   final VoidCallback onToggleLocked;
   final VoidCallback onDelete;
@@ -314,6 +286,7 @@ class _LayerTile extends StatelessWidget {
   final ValueChanged<Duration>? onSeekTo;
   final VoidCallback? onClearMotionAfter;
   final VoidCallback? onClearMotion;
+
   /// 動きの軌跡をキャンバスに表示するか
   final bool showPath;
   final ValueChanged<bool>? onShowPathChanged;
@@ -323,11 +296,11 @@ class _LayerTile extends StatelessWidget {
     required this.index,
     required this.layer,
     required this.isSelected,
-    required this.isExpanded,
+    required this.isDetailOpen,
+    required this.onDetailToggle,
     required this.isTimeTab,
     required this.onTimeTabChanged,
     required this.onTap,
-    required this.onExpandToggle,
     required this.onToggleVisibility,
     required this.onToggleLocked,
     required this.onDelete,
@@ -411,8 +384,7 @@ class _LayerTile extends StatelessWidget {
             color: isSelected
                 ? AppTheme.accent.withValues(alpha: 0.12)
                 : AppTheme.bgTertiary.withValues(alpha: 0.5),
-            borderRadius:
-                BorderRadius.circular(AppTheme.radiusMedium),
+            borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
             border: Border.all(
               color: isSelected
                   ? AppTheme.accent.withValues(alpha: 0.7)
@@ -428,19 +400,8 @@ class _LayerTile extends StatelessWidget {
                 duration: AppTheme.animNormal,
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.topCenter,
-                child: isExpanded
-                    // 高さに上限を設けて中でスクロールさせる。
-                    // 縦に伸びすぎて他のレイヤーが隠れるのを防ぐ
-                    ? ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight:
-                              (MediaQuery.of(context).size.height * 0.34)
-                                  .clamp(240.0, 360.0),
-                        ),
-                        child: SingleChildScrollView(
-                          child: _buildExpandedProperties(state),
-                        ),
-                      )
+                child: isSelected
+                    ? _buildExpandedProperties(state)
                     : const SizedBox(width: double.infinity, height: 0),
               ),
             ],
@@ -450,7 +411,19 @@ class _LayerTile extends StatelessWidget {
     );
   }
 
+  /// これより狭いとき（左パネル）は、ヘッダーの効果アイコンを省く
+  static const double _headerIconMinWidth = 280;
+
   Widget _buildHeader(int intensity) {
+    return LayoutBuilder(
+      builder: (context, constraints) => _buildHeaderRow(
+        intensity,
+        showIcon: constraints.maxWidth >= _headerIconMinWidth,
+      ),
+    );
+  }
+
+  Widget _buildHeaderRow(int intensity, {required bool showIcon}) {
     return Row(
       children: [
         // ドラッグハンドル
@@ -476,32 +449,35 @@ class _LayerTile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
                 children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? AppTheme.accent.withValues(alpha: 0.3)
-                          : AppTheme.bgHover,
-                      borderRadius:
-                          BorderRadius.circular(AppTheme.radiusSmall),
+                  if (showIcon) ...[
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppTheme.accent.withValues(alpha: 0.3)
+                            : AppTheme.bgHover,
+                        borderRadius: BorderRadius.circular(
+                          AppTheme.radiusSmall,
+                        ),
+                      ),
+                      child: Icon(
+                        _typeIcon,
+                        size: 18,
+                        color: isSelected
+                            ? AppTheme.accentBright
+                            : AppTheme.textSecondary,
+                      ),
                     ),
-                    child: Icon(
-                      _typeIcon,
-                      size: 18,
-                      color: isSelected
-                          ? AppTheme.accentBright
-                          : AppTheme.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(width: AppTheme.spaceMd),
+                    const SizedBox(width: AppTheme.spaceMd),
+                  ],
                   Expanded(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          layer.name,
+                          layer.locked ? '${layer.name}（ロック中）' : layer.name,
                           style: TextStyle(
                             fontSize: 14,
                             color: layer.visible
@@ -519,27 +495,31 @@ class _LayerTile extends StatelessWidget {
                             Flexible(
                               child: Text(
                                 '$_typeLabel · $_shapeLabel · $intensity',
-                                style: AppTheme.textCaption
-                                    .copyWith(fontSize: 11),
+                                style: AppTheme.textCaption.copyWith(
+                                  fontSize: 11,
+                                ),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             // 動画: 現在時刻が表示範囲外なら明示
                             if (showTimeRange &&
                                 currentTime != null &&
-                                !layer.isStrictlyActiveAt(
-                                    currentTime!)) ...[
+                                !layer.isStrictlyActiveAt(currentTime!)) ...[
                               const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 5, vertical: 1),
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.warning
-                                      .withValues(alpha: 0.18),
+                                  color: AppTheme.warning.withValues(
+                                    alpha: 0.18,
+                                  ),
                                   borderRadius: BorderRadius.circular(6),
                                   border: Border.all(
-                                    color: AppTheme.warning
-                                        .withValues(alpha: 0.5),
+                                    color: AppTheme.warning.withValues(
+                                      alpha: 0.5,
+                                    ),
                                   ),
                                 ),
                                 child: Text(
@@ -563,39 +543,16 @@ class _LayerTile extends StatelessWidget {
             ),
           ),
         ),
-        // ロック/解除
-        _IconAction(
-          icon: layer.locked
-              ? Icons.lock_rounded
-              : Icons.lock_open_rounded,
-          color: layer.locked
-              ? AppTheme.accentBright
-              : AppTheme.textMuted,
-          tooltip: layer.locked ? 'ロック解除' : 'ロック',
-          onTap: onToggleLocked,
-        ),
         // 表示/非表示
         _IconAction(
           icon: layer.visible
               ? Icons.visibility_rounded
               : Icons.visibility_off_rounded,
-          color: layer.visible
-              ? AppTheme.textSecondary
-              : AppTheme.danger,
+          color: layer.visible ? AppTheme.textSecondary : AppTheme.danger,
           tooltip: layer.visible ? '非表示' : '表示',
           onTap: onToggleVisibility,
         ),
-        _IconAction(
-          icon: Icons.delete_outline_rounded,
-          color: AppTheme.textMuted,
-          tooltip: '削除',
-          onTap: onDelete,
-        ),
-        // 展開トグル（独立）
-        _ExpandToggle(
-          isExpanded: isExpanded,
-          onTap: onExpandToggle,
-        ),
+        _ExpandToggle(isExpanded: isSelected, onTap: onTap),
         const SizedBox(width: 4),
       ],
     );
@@ -640,8 +597,7 @@ class _LayerTile extends StatelessWidget {
             Text('バー角度', style: AppTheme.textLabel),
             const Spacer(),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
                 color: AppTheme.accent.withValues(alpha: 0.2),
                 borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
@@ -661,12 +617,10 @@ class _LayerTile extends StatelessWidget {
               onTap: () => onBarAngleChanged(0.0),
               behavior: HitTestBehavior.opaque,
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppTheme.bgHover.withValues(alpha: 0.6),
-                  borderRadius:
-                      BorderRadius.circular(AppTheme.radiusSmall),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                   border: Border.all(
                     color: AppTheme.borderColor.withValues(alpha: 0.5),
                   ),
@@ -674,13 +628,15 @@ class _LayerTile extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.refresh_rounded,
-                        size: 12, color: AppTheme.textMuted),
+                    Icon(
+                      Icons.refresh_rounded,
+                      size: 12,
+                      color: AppTheme.textMuted,
+                    ),
                     const SizedBox(width: 3),
                     Text(
                       'リセット',
-                      style:
-                          AppTheme.textCaption.copyWith(fontSize: 10),
+                      style: AppTheme.textCaption.copyWith(fontSize: 10),
                     ),
                   ],
                 ),
@@ -703,8 +659,7 @@ class _LayerTile extends StatelessWidget {
                 min: -90,
                 max: 90,
                 divisions: 180,
-                onChanged: (v) =>
-                    onBarAngleChanged(v * 3.14159265358979 / 180),
+                onChanged: (v) => onBarAngleChanged(v * 3.14159265358979 / 180),
               ),
             ),
             const SizedBox(width: 4),
@@ -732,8 +687,7 @@ class _LayerTile extends StatelessWidget {
             Text('回転', style: AppTheme.textLabel),
             const Spacer(),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
                 color: AppTheme.accent.withValues(alpha: 0.2),
                 borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
@@ -753,12 +707,10 @@ class _LayerTile extends StatelessWidget {
               onTap: () => onRotationChanged(0.0),
               behavior: HitTestBehavior.opaque,
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppTheme.bgHover.withValues(alpha: 0.6),
-                  borderRadius:
-                      BorderRadius.circular(AppTheme.radiusSmall),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                   border: Border.all(
                     color: AppTheme.borderColor.withValues(alpha: 0.5),
                   ),
@@ -766,13 +718,15 @@ class _LayerTile extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.refresh_rounded,
-                        size: 12, color: AppTheme.textMuted),
+                    Icon(
+                      Icons.refresh_rounded,
+                      size: 12,
+                      color: AppTheme.textMuted,
+                    ),
                     const SizedBox(width: 3),
                     Text(
                       'リセット',
-                      style: AppTheme.textCaption
-                          .copyWith(fontSize: 10),
+                      style: AppTheme.textCaption.copyWith(fontSize: 10),
                     ),
                   ],
                 ),
@@ -795,8 +749,7 @@ class _LayerTile extends StatelessWidget {
                 min: -180,
                 max: 180,
                 divisions: 360,
-                onChanged: (v) =>
-                    onRotationChanged(v * 3.14159265358979 / 180),
+                onChanged: (v) => onRotationChanged(v * 3.14159265358979 / 180),
               ),
             ),
             const SizedBox(width: 4),
@@ -839,8 +792,7 @@ class _LayerTile extends StatelessWidget {
                   duration: AppTheme.animFast,
                   decoration: BoxDecoration(
                     color: Color(_colorPresets[i]),
-                    borderRadius:
-                        BorderRadius.circular(AppTheme.radiusSmall),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                     border: Border.all(
                       color: layer.fillColor == _colorPresets[i]
                           ? AppTheme.accentBright
@@ -866,31 +818,36 @@ class _LayerTile extends StatelessWidget {
     );
   }
 
+  /// 効果の選択。幅が狭いとき（左パネル）はラベルを省いてアイコンだけにする
   Widget _buildTypeGrid() {
-    // 4種の効果を 1行 4列で表示
-    final types = MosaicType.values;
-    return Row(
-      children: [
-        for (int i = 0; i < types.length; i++) ...[
-          if (i > 0) const SizedBox(width: 6),
-          Expanded(
-            child: _OptionChip(
-              label: _labelForType(types[i]),
-              icon: _iconForType(types[i]),
-              isSelected: layer.type == types[i],
-              onTap: () => onTypeChanged(types[i]),
-            ),
-          ),
-        ],
-      ],
+    const types = MosaicType.values;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showLabel = constraints.maxWidth >= _typeLabelMinWidth;
+        return Row(
+          children: [
+            for (int i = 0; i < types.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              Expanded(
+                child: _OptionChip(
+                  label: _labelForType(types[i]),
+                  icon: _iconForType(types[i]),
+                  showLabel: showLabel,
+                  isSelected: layer.type == types[i],
+                  onTap: () => onTypeChanged(types[i]),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 
+  /// 効果のチップ5つにラベルを付けて並べられる最小の幅
+  static const double _typeLabelMinWidth = 300;
+
   Widget _buildExpandedProperties(LayerState state) {
-    // 動画では「見た目」と「タイム」をタブで分割し、縦長になるのを防ぐ
-    final hasTimeTab =
-        showTimeRange && totalDuration != null && currentTime != null;
-    final showTimeContent = hasTimeTab && isTimeTab;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(
@@ -901,80 +858,127 @@ class _LayerTile extends StatelessWidget {
             color: AppTheme.borderColor.withValues(alpha: 0.6),
           ),
           const SizedBox(height: AppTheme.spaceMd),
-          if (hasTimeTab) ...[
-            _PropTabSwitcher(
-              isTimeTab: isTimeTab,
-              hasMotion: layer.hasMotion,
-              onChanged: onTimeTabChanged,
-            ),
+          _buildBasicProperties(state),
+          const SizedBox(height: AppTheme.spaceSm),
+          _DetailToggle(isOpen: isDetailOpen, onTap: onDetailToggle),
+          if (isDetailOpen) ...[
             const SizedBox(height: AppTheme.spaceMd),
+            _buildDetailProperties(state),
           ],
-          if (showTimeContent)
-            _TimeRangeControl(
-              startTime: layer.startTime,
-              endTime: _effectiveEnd(layer.endTime, totalDuration!),
-              currentTime: currentTime!,
-              totalDuration: totalDuration!,
-              motionRange: layer.hasMotion
-                  ? (
-                      layer.pathKeyframes.first.time,
-                      layer.pathKeyframes.last.time,
-                    )
-                  : null,
-              onSetStart: onSetStart,
-              onSetEnd: onSetEnd,
-              onSeekTo: onSeekTo,
-              onClearMotionAfter: onClearMotionAfter,
-              onClearMotion: onClearMotion,
-              showPath: showPath,
-              onShowPathChanged: onShowPathChanged,
-              isActive: layer.isStrictlyActiveAt(currentTime!),
-            )
-          else
-            _buildLookProperties(state),
         ],
       ),
     );
   }
 
-  /// 「見た目」タブ: 効果・色・形状・強度・回転
-  Widget _buildLookProperties(LayerState state) {
+  /// 基本の項目: 効果・（塗り系の）色・強度
+  Widget _buildBasicProperties(LayerState state) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('効果', style: AppTheme.textLabel),
-        const SizedBox(height: 6),
         _buildTypeGrid(),
         // バケツ・黒のり選択時に色プリセットを表示
-        if (layer.type == MosaicType.fill ||
-            layer.type == MosaicType.bars) ...[
+        if (layer.type == MosaicType.fill || layer.type == MosaicType.bars) ...[
           const SizedBox(height: AppTheme.spaceMd),
-          Row(
-            children: [
-              Text('色', style: AppTheme.textLabel),
-              const SizedBox(width: 8),
-              Container(
-                width: 16,
-                height: 16,
-                decoration: BoxDecoration(
-                  color: Color(layer.fillColor),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: AppTheme.borderLight.withValues(alpha: 0.7),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
           _buildColorPalette(),
         ],
-        // 黒のり選択時はバー角度スライダー
-        if (layer.type == MosaicType.bars) ...[
+        const SizedBox(height: AppTheme.spaceSm),
+        Row(
+          children: [
+            SizedBox(
+              width: 52,
+              child: Text(
+                '強度 ${state.intensity.round()}',
+                style: AppTheme.textLabel,
+              ),
+            ),
+            Expanded(
+              child: Slider(
+                value: state.intensity.clamp(2, 60),
+                min: 2,
+                max: 60,
+                onChanged: onIntensityChanged,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 詳細: 形・回転と、動画では表示範囲・動き。末尾にロックと削除
+  Widget _buildDetailProperties(LayerState state) {
+    final hasTimeTab =
+        showTimeRange && totalDuration != null && currentTime != null;
+    final showTimeContent = hasTimeTab && isTimeTab;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (hasTimeTab) ...[
+          _PropTabSwitcher(
+            isTimeTab: isTimeTab,
+            hasMotion: layer.hasMotion,
+            onChanged: onTimeTabChanged,
+          ),
           const SizedBox(height: AppTheme.spaceMd),
-          _buildBarAngleSection(),
         ],
+        if (showTimeContent)
+          _TimeRangeControl(
+            startTime: layer.startTime,
+            endTime: _effectiveEnd(layer.endTime, totalDuration!),
+            currentTime: currentTime!,
+            totalDuration: totalDuration!,
+            motionRange: layer.hasMotion
+                ? (
+                    layer.pathKeyframes.first.time,
+                    layer.pathKeyframes.last.time,
+                  )
+                : null,
+            onSetStart: onSetStart,
+            onSetEnd: onSetEnd,
+            onSeekTo: onSeekTo,
+            onClearMotionAfter: onClearMotionAfter,
+            onClearMotion: onClearMotion,
+            showPath: showPath,
+            onShowPathChanged: onShowPathChanged,
+            isActive: layer.isStrictlyActiveAt(currentTime!),
+          )
+        else
+          _buildShapeProperties(state),
         const SizedBox(height: AppTheme.spaceMd),
+        Row(
+          children: [
+            Expanded(
+              child: _LayerActionButton(
+                icon: layer.locked
+                    ? Icons.lock_rounded
+                    : Icons.lock_open_rounded,
+                label: layer.locked ? 'ロック解除' : 'ロック',
+                color: layer.locked
+                    ? AppTheme.accentBright
+                    : AppTheme.textSecondary,
+                onTap: onToggleLocked,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _LayerActionButton(
+                icon: Icons.delete_outline_rounded,
+                label: '削除',
+                color: AppTheme.danger,
+                onTap: onDelete,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 「形」タブ: 形状・内外の反転・回転・（黒のりの）バー角度
+  Widget _buildShapeProperties(LayerState state) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         // 形状ヘッダー（右端に内側/外側トグル）
         Row(
           children: [
@@ -1003,61 +1007,12 @@ class _LayerTile extends StatelessWidget {
           ],
         ),
         const SizedBox(height: AppTheme.spaceMd),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text('強度', style: AppTheme.textLabel),
-            const Spacer(),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppTheme.accent.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-              ),
-              child: Text(
-                '${state.intensity.round()}',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.accentBright,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            _SliderButton(
-              icon: Icons.remove_rounded,
-              onTap: () {
-                onIntensityChanged(
-                    (state.intensity - 2).clamp(2, 60));
-              },
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Slider(
-                value: state.intensity.clamp(2, 60),
-                min: 2,
-                max: 60,
-                onChanged: onIntensityChanged,
-              ),
-            ),
-            const SizedBox(width: 4),
-            _SliderButton(
-              icon: Icons.add_rounded,
-              onTap: () {
-                onIntensityChanged(
-                    (state.intensity + 2).clamp(2, 60));
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTheme.spaceMd),
-        // 回転セクション
         _buildRotationSection(state.rotation),
+        // 黒のり選択時はバー角度スライダー
+        if (layer.type == MosaicType.bars) ...[
+          const SizedBox(height: AppTheme.spaceMd),
+          _buildBarAngleSection(),
+        ],
       ],
     );
   }
@@ -1096,7 +1051,6 @@ class _LayerTile extends StatelessWidget {
         return Icons.view_stream_rounded;
     }
   }
-
 }
 
 class _IconAction extends StatelessWidget {
@@ -1131,14 +1085,102 @@ class _IconAction extends StatelessWidget {
   }
 }
 
+/// 詳細の開閉ボタン
+class _DetailToggle extends StatelessWidget {
+  final bool isOpen;
+  final VoidCallback onTap;
+
+  const _DetailToggle({required this.isOpen, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: AppTheme.bgHover.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              isOpen ? '詳細を閉じる' : '詳細（形・時間・動き）',
+              style: AppTheme.textCaption.copyWith(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              isOpen
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              size: 18,
+              color: AppTheme.textMuted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// レイヤーそのものへの操作（ロック・削除）のボタン
+class _LayerActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _LayerActionButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        height: 40,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ExpandToggle extends StatelessWidget {
   final bool isExpanded;
   final VoidCallback onTap;
 
-  const _ExpandToggle({
-    required this.isExpanded,
-    required this.onTap,
-  });
+  const _ExpandToggle({required this.isExpanded, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1163,9 +1205,7 @@ class _ExpandToggle extends StatelessWidget {
             child: Icon(
               Icons.expand_more_rounded,
               size: 22,
-              color: isExpanded
-                  ? AppTheme.accentBright
-                  : AppTheme.textMuted,
+              color: isExpanded ? AppTheme.accentBright : AppTheme.textMuted,
             ),
           ),
         ),
@@ -1193,15 +1233,14 @@ class _PropTabSwitcher extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.bgTertiary.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(AppTheme.radiusSmall + 3),
-        border: Border.all(
-            color: AppTheme.borderColor.withValues(alpha: 0.4)),
+        border: Border.all(color: AppTheme.borderColor.withValues(alpha: 0.4)),
       ),
       child: Row(
         children: [
           Expanded(
             child: _PropTabSegment(
-              icon: Icons.palette_outlined,
-              label: '見た目',
+              icon: Icons.crop_square_rounded,
+              label: '形',
               isSelected: !isTimeTab,
               onTap: () => onChanged(false),
             ),
@@ -1209,7 +1248,7 @@ class _PropTabSwitcher extends StatelessWidget {
           Expanded(
             child: _PropTabSegment(
               icon: Icons.schedule_rounded,
-              label: 'タイム',
+              label: '時間',
               badge: hasMotion ? '動き' : null,
               isSelected: isTimeTab,
               onTap: () => onChanged(true),
@@ -1262,27 +1301,27 @@ class _PropTabSegment extends StatelessWidget {
             Icon(
               icon,
               size: 14,
-              color: isSelected
-                  ? AppTheme.accentBright
-                  : AppTheme.textMuted,
+              color: isSelected ? AppTheme.accentBright : AppTheme.textMuted,
             ),
             const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight:
-                    isSelected ? FontWeight.w700 : FontWeight.w600,
-                color: isSelected
-                    ? AppTheme.textPrimary
-                    : AppTheme.textSecondary,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                  color: isSelected
+                      ? AppTheme.textPrimary
+                      : AppTheme.textSecondary,
+                ),
               ),
             ),
             if (badge != null) ...[
               const SizedBox(width: 5),
               Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 5, vertical: 1),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(
                   color: isSelected
                       ? AppTheme.accent.withValues(alpha: 0.4)
@@ -1433,20 +1472,20 @@ class _TimeRangeControl extends StatelessWidget {
                     : 'なし（同じ位置に固定）',
                 style: AppTheme.textCaption.copyWith(
                   fontSize: 11,
-                  color: hasMotion
-                      ? AppTheme.accentBright
-                      : AppTheme.textMuted,
+                  color: hasMotion ? AppTheme.accentBright : AppTheme.textMuted,
                 ),
               ),
             ),
-            if (onShowPathChanged != null)
-              _PathVisibilityToggle(
-                shown: showPath,
-                enabled: hasMotion,
-                onChanged: onShowPathChanged!,
-              ),
           ],
         ),
+        if (onShowPathChanged != null) ...[
+          const SizedBox(height: 6),
+          _PathVisibilityToggle(
+            shown: showPath,
+            enabled: hasMotion,
+            onChanged: onShowPathChanged!,
+          ),
+        ],
         const SizedBox(height: 6),
         Text(
           '再生しながらモザイクをドラッグすると動きを記録します。'
@@ -1513,9 +1552,7 @@ class _PathVisibilityToggle extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                shown
-                    ? Icons.timeline_rounded
-                    : Icons.visibility_off_rounded,
+                shown ? Icons.timeline_rounded : Icons.visibility_off_rounded,
                 size: 14,
                 color: color,
               ),
@@ -1662,8 +1699,7 @@ class _RangeBar extends StatelessWidget {
                   left: pct(startTime) * w,
                   top: 13,
                   child: Container(
-                    width: ((pct(endTime) - pct(startTime)) * w)
-                        .clamp(0.0, w),
+                    width: ((pct(endTime) - pct(startTime)) * w).clamp(0.0, w),
                     height: 10,
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
@@ -1679,8 +1715,10 @@ class _RangeBar extends StatelessWidget {
                     left: pct(motion.$1) * w,
                     top: 28,
                     child: Container(
-                      width: ((pct(motion.$2) - pct(motion.$1)) * w)
-                          .clamp(2.0, w),
+                      width: ((pct(motion.$2) - pct(motion.$1)) * w).clamp(
+                        2.0,
+                        w,
+                      ),
                       height: 3,
                       decoration: BoxDecoration(
                         color: Colors.white,
@@ -1743,8 +1781,7 @@ class _TimeBlock extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.bgTertiary.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-        border: Border.all(
-            color: AppTheme.borderColor.withValues(alpha: 0.5)),
+        border: Border.all(color: AppTheme.borderColor.withValues(alpha: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1754,14 +1791,10 @@ class _TimeBlock extends StatelessWidget {
               Container(
                 width: 6,
                 height: 6,
-                decoration:
-                    BoxDecoration(color: color, shape: BoxShape.circle),
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
               ),
               const SizedBox(width: 5),
-              Text(
-                label,
-                style: AppTheme.textCaption.copyWith(fontSize: 10),
-              ),
+              Text(label, style: AppTheme.textCaption.copyWith(fontSize: 10)),
             ],
           ),
           const SizedBox(height: 4),
@@ -1779,28 +1812,30 @@ class _TimeBlock extends StatelessWidget {
             onTap: onSetHere,
             behavior: HitTestBehavior.opaque,
             child: Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 8, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               decoration: BoxDecoration(
                 color: color.withValues(alpha: 0.2),
-                borderRadius:
-                    BorderRadius.circular(AppTheme.radiusSmall),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                 border: Border.all(color: color.withValues(alpha: 0.5)),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.my_location_rounded, size: 12, color: color),
-                  const SizedBox(width: 4),
-                  Text(
-                    '今ここ',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: color,
+              // 幅が足りないとき（左パネル）は縮めて収める
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.my_location_rounded, size: 12, color: color),
+                    const SizedBox(width: 4),
+                    Text(
+                      '今ここ',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1828,7 +1863,8 @@ class _SliderButton extends StatelessWidget {
           color: AppTheme.bgTertiary,
           borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
           border: Border.all(
-              color: AppTheme.borderColor.withValues(alpha: 0.5)),
+            color: AppTheme.borderColor.withValues(alpha: 0.5),
+          ),
         ),
         child: Icon(icon, size: 17, color: AppTheme.textSecondary),
       ),
@@ -1875,9 +1911,7 @@ class _InvertToggle extends StatelessWidget {
               Icon(
                 icon,
                 size: 13,
-                color: isInverted
-                    ? AppTheme.accentBright
-                    : AppTheme.textMuted,
+                color: isInverted ? AppTheme.accentBright : AppTheme.textMuted,
               ),
               const SizedBox(width: 4),
               Text(
@@ -1902,11 +1936,13 @@ class _OptionChip extends StatelessWidget {
   final String label;
   final IconData icon;
   final bool isSelected;
+  final bool showLabel;
   final VoidCallback onTap;
 
   const _OptionChip({
     required this.label,
     required this.icon,
+    this.showLabel = true,
     required this.isSelected,
     required this.onTap,
   });
@@ -1941,18 +1977,21 @@ class _OptionChip extends StatelessWidget {
                   ? AppTheme.accentBright
                   : AppTheme.textSecondary,
             ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight:
-                    isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected
-                    ? AppTheme.textPrimary
-                    : AppTheme.textSecondary,
+            if (showLabel) ...[
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: isSelected
+                      ? AppTheme.textPrimary
+                      : AppTheme.textSecondary,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

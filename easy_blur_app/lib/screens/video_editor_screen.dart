@@ -13,6 +13,8 @@ import '../utils/video_exporter.dart';
 import '../widgets/compact_playback_bar.dart';
 import '../widgets/editor_bottom_sheet.dart';
 import '../widgets/floating_action_button_row.dart';
+import '../widgets/layer_panel.dart';
+import '../widgets/layer_side_panel.dart';
 import '../widgets/mosaic_effect_layer.dart';
 import '../widgets/mosaic_overlay.dart';
 import '../widgets/path_overlay.dart';
@@ -123,10 +125,26 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     if (v.isBuffering != _traceBuffering || v.isPlaying != _tracePlaying) {
       _traceBuffering = v.isBuffering;
       _tracePlaying = v.isPlaying;
-      _trace('player: buffering=${v.isBuffering} playing=${v.isPlaying} '
-          'pos=${v.position.inMilliseconds}');
+      _trace(
+        'player: buffering=${v.isBuffering} playing=${v.isPlaying} '
+        'pos=${v.position.inMilliseconds}',
+      );
     }
   }
+
+  // 縦長の動画では、レイヤー一覧を下からではなく左から出す
+  //（下から出すと動画の高さが削られて小さくなるため）
+  bool get _useSidePanel => _videoSize.height > _videoSize.width;
+  bool _sidePanelOpen = false;
+
+  /// 左パネルの幅（画面幅に対する比率と上限）
+  static const double _sidePanelWidthRatio = 0.55;
+  static const double _sidePanelMaxWidth = 300;
+
+  /// 固定モードは下からのシートを動画に被せるためのもの。
+  /// 左パネルのときは使わない
+  VideoViewMode get _effectiveViewMode =>
+      _useSidePanel ? VideoViewMode.shrink : _viewMode;
 
   // 選択中レイヤーの動きの軌跡をキャンバスに表示するか
   bool _showPath = false;
@@ -165,8 +183,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   Duration _clockEstimate() =>
       _clockAnchor +
       Duration(
-        microseconds:
-            (_clockWatch.elapsedMicroseconds * _playbackSpeed).round(),
+        microseconds: (_clockWatch.elapsedMicroseconds * _playbackSpeed)
+            .round(),
       );
 
   void _onClockTick(Duration _) {
@@ -217,9 +235,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       final controller = VideoPlayerController.file(file);
       await controller.initialize();
       controller.addListener(_traceControllerState);
-      _trace('init: size=${controller.value.size} '
-          'duration=${controller.value.duration.inMilliseconds} '
-          'file=${await file.length()}B');
+      _trace(
+        'init: size=${controller.value.size} '
+        'duration=${controller.value.duration.inMilliseconds} '
+        'file=${await file.length()}B',
+      );
 
       if (!mounted) {
         controller.dispose();
@@ -307,9 +327,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       // isPlaying は再生指示の時点で先に true になるため判定に使わない
       final playLoading = playing && !advancing;
       if (playing && advancing != _traceAdvancing) {
-        _trace(advancing
-            ? 'position advancing from ${pos.inMilliseconds}'
-            : 'position stalled at ${pos.inMilliseconds}');
+        _trace(
+          advancing
+              ? 'position advancing from ${pos.inMilliseconds}'
+              : 'position stalled at ${pos.inMilliseconds}',
+        );
       }
       _traceAdvancing = playing && advancing;
 
@@ -402,15 +424,17 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       // 末尾で停止している場合は自前で先頭へ戻してから再生する。
       // video_player 内部の「終端で play すると自動で 0 へシーク」は
       // 完了を検知できず、長時間固まって見えるため使わない
-      final atEnd = _totalDuration > Duration.zero &&
-          _currentTime >=
-              _totalDuration - const Duration(milliseconds: 200);
+      final atEnd =
+          _totalDuration > Duration.zero &&
+          _currentTime >= _totalDuration - const Duration(milliseconds: 200);
       setState(() {
         _playing = true;
         _playLoading = true;
       });
-      _trace('play requested at ${_currentTime.inMilliseconds}'
-          '${atEnd ? ' (rewind from end)' : ''}');
+      _trace(
+        'play requested at ${_currentTime.inMilliseconds}'
+        '${atEnd ? ' (rewind from end)' : ''}',
+      );
       if (atEnd) {
         _resumeAfterScrub = true; // 巻き戻し完了後に play する
         _seekTo(Duration.zero);
@@ -454,8 +478,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     if (ctrl == null) return;
     // UI の時刻表示は即座に更新
     final clamped = Duration(
-      milliseconds:
-          time.inMilliseconds.clamp(0, _totalDuration.inMilliseconds),
+      milliseconds: time.inMilliseconds.clamp(0, _totalDuration.inMilliseconds),
     );
     _stopClock();
     setState(() => _currentTime = clamped);
@@ -489,17 +512,18 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           ..start();
         await ctrl.seekTo(next);
         final settled = await _waitSeekSettled(ctrl);
-        _trace('seek ${before.inMilliseconds} -> ${next.inMilliseconds}: '
-            '${sw.elapsedMilliseconds}ms'
-            '${settled ? '' : ' (superseded)'}'
-            '${_bufferingSignalUsable ? '' : ' (buffering signal off)'}');
+        _trace(
+          'seek ${before.inMilliseconds} -> ${next.inMilliseconds}: '
+          '${sw.elapsedMilliseconds}ms'
+          '${settled ? '' : ' (superseded)'}'
+          '${_bufferingSignalUsable ? '' : ' (buffering signal off)'}',
+        );
         // シークの重さはキーフレーム間隔に依存するため、
         // 2秒以上離れた位置へのシークだけをサンプルとして採用する
         //（次のシークに割り込まれた分は所要時間が分からないので除く）
         final distMs = (next - before).inMilliseconds.abs();
         if (settled && distMs >= 2000) {
-          _maxSeekCostMs =
-              math.max(_maxSeekCostMs, sw.elapsedMilliseconds);
+          _maxSeekCostMs = math.max(_maxSeekCostMs, sw.elapsedMilliseconds);
         }
       }
     } finally {
@@ -594,15 +618,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       layer.endTime = _totalDuration > Duration.zero
           ? _totalDuration
           : const Duration(days: 1);
-      layer.addPathKeyframe(PathPoint(
-        time: layer.startTime,
-        position: Offset(_videoSize.width / 2, _videoSize.height / 2),
-      ));
-      layer.addStyleKeyframe(StylePoint(
-        time: layer.startTime,
-        size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
-        intensity: 20,
-      ));
+      layer.addPathKeyframe(
+        PathPoint(
+          time: layer.startTime,
+          position: Offset(_videoSize.width / 2, _videoSize.height / 2),
+        ),
+      );
+      layer.addStyleKeyframe(
+        StylePoint(
+          time: layer.startTime,
+          size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
+          intensity: 20,
+        ),
+      );
     });
     _scheduleSave();
   }
@@ -809,8 +837,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   PathPoint _getOrCreatePathPointAt(MosaicLayer layer, Duration time) {
     final toleranceMs = MosaicLayer.dragRecordTolerance.inMilliseconds;
     for (final kf in layer.pathKeyframes) {
-      if ((kf.time.inMilliseconds - time.inMilliseconds).abs() <=
-          toleranceMs) {
+      if ((kf.time.inMilliseconds - time.inMilliseconds).abs() <= toleranceMs) {
         return kf;
       }
     }
@@ -823,10 +850,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   /// 見た目はレイヤーごとに1つで、時間では変化しない
   StylePoint _styleOf(MosaicLayer layer) {
     if (layer.styleKeyframes.isEmpty) {
-      layer.addStyleKeyframe(StylePoint(
-        time: layer.startTime,
-        size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
-      ));
+      layer.addStyleKeyframe(
+        StylePoint(
+          time: layer.startTime,
+          size: Size(_videoSize.width * 0.35, _videoSize.height * 0.22),
+        ),
+      );
     }
     return layer.styleKeyframes.first;
   }
@@ -866,9 +895,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   }
 
   Offset _clampToVideo(Offset p) => Offset(
-        p.dx.clamp(0.0, _videoSize.width),
-        p.dy.clamp(0.0, _videoSize.height),
-      );
+    p.dx.clamp(0.0, _videoSize.width),
+    p.dy.clamp(0.0, _videoSize.height),
+  );
 
   // --- 動きの記録（再生しながらのドラッグ） ---
   // 指の動きをそのまま経路にする。既に動きがある区間をなぞり直した
@@ -890,8 +919,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final last = _recordLastTime;
     if (last != null && now > last) {
       final passedUntil = now - MosaicLayer.dragRecordTolerance;
-      layer.pathKeyframes
-          .removeWhere((k) => k.time > last && k.time < passedUntil);
+      layer.pathKeyframes.removeWhere(
+        (k) => k.time > last && k.time < passedUntil,
+      );
     }
     final kf = _getOrCreatePathPointAt(layer, now);
     kf.position = position;
@@ -922,12 +952,15 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       }
       final end = _recordLastTime!;
       layer.pathKeyframes.removeWhere(
-          (k) => k.time > end && k.time <= end + _recordBlend);
+        (k) => k.time > end && k.time <= end + _recordBlend,
+      );
       // 記録で細かく増えた点を、動きを保ったまま減らす
-      layer.simplifyPath(math.max(
+      layer.simplifyPath(
+        math.max(
           2.0,
-          math.max(_videoSize.width, _videoSize.height) *
-              _recordSimplifyRatio));
+          math.max(_videoSize.width, _videoSize.height) * _recordSimplifyRatio,
+        ),
+      );
     });
     _resetRecording();
     _scheduleSave();
@@ -1011,8 +1044,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         style.rotation = rotation;
         style.size = Size(
           (baseSize.width * details.scale).clamp(20.0, _videoSize.width),
-          (baseSize.height * details.scale)
-              .clamp(20.0, _videoSize.height),
+          (baseSize.height * details.scale).clamp(20.0, _videoSize.height),
         );
       });
       _scheduleSave();
@@ -1022,7 +1054,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   /// リサイズは基準（サイズ）のみを編集し、経路には触れない。
   /// 中心固定で拡大縮小されるため、追跡済みの経路が崩れない
   void _resizeLayer(
-      int index, Offset canvasDelta, HandleCorner corner, double scale) {
+    int index,
+    Offset canvasDelta,
+    HandleCorner corner,
+    double scale,
+  ) {
     if (index < 0 || index >= _project.layers.length) return;
     final layer = _project.layers[index];
     if (layer.locked || !layer.hasContent) return;
@@ -1053,10 +1089,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     setState(() {
       final style = _styleOf(layer);
       // 中心固定なのでドラッグ量は2倍でサイズに反映（ハンドル追従）
-      final newW = (style.size.width + imgDx * widthSign * 2)
-          .clamp(20.0, _videoSize.width);
-      final newH = (style.size.height + imgDy * heightSign * 2)
-          .clamp(20.0, _videoSize.height);
+      final newW = (style.size.width + imgDx * widthSign * 2).clamp(
+        20.0,
+        _videoSize.width,
+      );
+      final newH = (style.size.height + imgDy * heightSign * 2).clamp(
+        20.0,
+        _videoSize.height,
+      );
       style.size = Size(newW, newH);
     });
     _scheduleSave();
@@ -1181,9 +1221,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(message,
-                        style: AppTheme.textBodyStrong.copyWith(
-                            color: AppTheme.textPrimary)),
+                    Text(
+                      message,
+                      style: AppTheme.textBodyStrong.copyWith(
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
                     if (detail != null) ...[
                       const SizedBox(height: 2),
                       Text(
@@ -1250,11 +1293,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         body: _loading
             ? const _LoadingView()
             : _loadError != null
-                ? _ErrorView(
-                    error: _loadError!,
-                    onBack: _handleBack,
-                  )
-                : _buildEditor(),
+            ? _ErrorView(error: _loadError!, onBack: _handleBack)
+            : _buildEditor(),
       ),
     );
   }
@@ -1283,8 +1323,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       layerEnd: selectedLayer == null
           ? null
           : (selectedLayer.endTime > _totalDuration
-              ? _totalDuration
-              : selectedLayer.endTime),
+                ? _totalDuration
+                : selectedLayer.endTime),
       motionStart: selectedLayer != null && selectedLayer.hasMotion
           ? selectedLayer.pathKeyframes.first.time
           : null,
@@ -1293,33 +1333,74 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           : null,
     );
 
-    final bottomSheet = EditorBottomSheet(
-      selectedLayer: _project.selectedLayer,
-      layers: _project.layers,
-      selectedIndex: _project.selectedLayerIndex,
-      onTypeChanged: _onTypeChanged,
-      onShapeChanged: _onShapeChanged,
-      onInvertedChanged: _onInvertedChanged,
-      onFillColorChanged: _onFillColorChanged,
-      onIntensityChanged: _onIntensityChanged,
-      onRotationChanged: _onRotationChanged,
-      onBarAngleChanged: _onBarAngleChanged,
-      onSelectLayer: _selectLayer,
-      onAddLayer: _addLayer,
-      onDeleteLayer: _deleteLayer,
-      onToggleVisibility: _toggleVisibility,
-      onToggleLocked: _toggleLocked,
-      onReorderLayers: _reorderLayers,
-      showTimeRange: true,
-      currentTime: _currentTime,
-      totalDuration: _totalDuration,
-      onSetStart: _setLayerStart,
-      onSetEnd: _setLayerEnd,
-      onSeekTo: _seekTo,
-      onClearMotionAfter: _clearMotionAfter,
-      onClearMotion: _clearMotion,
-      showPath: _showPath,
-      onShowPathChanged: (v) => setState(() => _showPath = v),
+    final useSidePanel = _useSidePanel;
+    final Widget? bottomSheet = useSidePanel
+        ? null
+        : EditorBottomSheet(
+            selectedLayer: _project.selectedLayer,
+            layers: _project.layers,
+            selectedIndex: _project.selectedLayerIndex,
+            onTypeChanged: _onTypeChanged,
+            onShapeChanged: _onShapeChanged,
+            onInvertedChanged: _onInvertedChanged,
+            onFillColorChanged: _onFillColorChanged,
+            onIntensityChanged: _onIntensityChanged,
+            onRotationChanged: _onRotationChanged,
+            onBarAngleChanged: _onBarAngleChanged,
+            onSelectLayer: _selectLayer,
+            onAddLayer: _addLayer,
+            onDeleteLayer: _deleteLayer,
+            onToggleVisibility: _toggleVisibility,
+            onToggleLocked: _toggleLocked,
+            onReorderLayers: _reorderLayers,
+            showTimeRange: true,
+            currentTime: _currentTime,
+            totalDuration: _totalDuration,
+            onSetStart: _setLayerStart,
+            onSetEnd: _setLayerEnd,
+            onSeekTo: _seekTo,
+            onClearMotionAfter: _clearMotionAfter,
+            onClearMotion: _clearMotion,
+            showPath: _showPath,
+            onShowPathChanged: (v) => setState(() => _showPath = v),
+          );
+    final Widget? sidePanel = useSidePanel && _sidePanelOpen
+        ? LayerSidePanel(
+            layerCount: _project.layers.length,
+            onAdd: _addLayer,
+            onClose: () => setState(() => _sidePanelOpen = false),
+            child: LayerPanel(
+              layers: _project.layers,
+              selectedIndex: _project.selectedLayerIndex,
+              onTypeChanged: _onTypeChanged,
+              onShapeChanged: _onShapeChanged,
+              onInvertedChanged: _onInvertedChanged,
+              onFillColorChanged: _onFillColorChanged,
+              onIntensityChanged: _onIntensityChanged,
+              onRotationChanged: _onRotationChanged,
+              onBarAngleChanged: _onBarAngleChanged,
+              onSelect: _selectLayer,
+              onAdd: _addLayer,
+              onDelete: _deleteLayer,
+              onToggleVisibility: _toggleVisibility,
+              onToggleLocked: _toggleLocked,
+              onReorder: _reorderLayers,
+              showTimeRange: true,
+              currentTime: _currentTime,
+              totalDuration: _totalDuration,
+              onSetStart: _setLayerStart,
+              onSetEnd: _setLayerEnd,
+              onSeekTo: _seekTo,
+              onClearMotionAfter: _clearMotionAfter,
+              onClearMotion: _clearMotion,
+              showPath: _showPath,
+              onShowPathChanged: (v) => setState(() => _showPath = v),
+            ),
+          )
+        : null;
+    final sidePanelWidth = math.min(
+      MediaQuery.of(context).size.width * _sidePanelWidthRatio,
+      _sidePanelMaxWidth,
     );
 
     return Stack(
@@ -1328,20 +1409,53 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           children: [
             SizedBox(height: topMargin),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                child: _buildCanvas(),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (sidePanel != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SizedBox(width: sidePanelWidth, child: sidePanel),
+                    ),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              sidePanel != null ? 8 : 12,
+                              0,
+                              12,
+                              8,
+                            ),
+                            child: _buildCanvas(),
+                          ),
+                        ),
+                        if (useSidePanel && !_sidePanelOpen)
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            child: LayerSidePanelTab(
+                              layerCount: _project.layers.length,
+                              onTap: () =>
+                                  setState(() => _sidePanelOpen = true),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
             // 縮小モード：通常のカラム配置（キャンバスが圧迫される）
-            if (_viewMode == VideoViewMode.shrink) ...[
+            if (_effectiveViewMode == VideoViewMode.shrink) ...[
               playbackBar,
-              bottomSheet,
+              ?bottomSheet,
             ],
           ],
         ),
         // 固定モード：再生バー + ボトムシートをキャンバスに被せる
-        if (_viewMode == VideoViewMode.fixed)
+        if (_effectiveViewMode == VideoViewMode.fixed)
           Positioned(
             bottom: 0,
             left: 0,
@@ -1350,7 +1464,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
               ignoring: false,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: [playbackBar, bottomSheet],
+                children: [playbackBar, ?bottomSheet],
               ),
             ),
           ),
@@ -1366,18 +1480,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           onPreview: _showPreview,
           isPreviewLoading: false,
         ),
-        // モード切替ボタン（FABの下）
-        Positioned(
-          top: topInset + 60,
-          left: 0,
-          right: 0,
-          child: ViewModeToggle(
-            mode: _viewMode,
-            anchor: _anchor,
-            onModeChanged: (m) => setState(() => _viewMode = m),
-            onAnchorChanged: (a) => setState(() => _anchor = a),
+        // モード切替ボタン（FABの下）。左パネルのときは不要
+        if (!useSidePanel)
+          Positioned(
+            top: topInset + 60,
+            left: 0,
+            right: 0,
+            child: ViewModeToggle(
+              mode: _viewMode,
+              anchor: _anchor,
+              onModeChanged: (m) => setState(() => _viewMode = m),
+              onAnchorChanged: (a) => setState(() => _anchor = a),
+            ),
           ),
-        ),
         // 操作中インジケータ・一時通知（モード切替ボタンの下）
         Positioned(
           top: topInset + 102,
@@ -1397,10 +1512,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                   ),
                 if (_toast != null) ...[
                   const SizedBox(height: 6),
-                  _StatusBadge(
-                    dotColor: AppTheme.accentBright,
-                    label: _toast!,
-                  ),
+                  _StatusBadge(dotColor: AppTheme.accentBright, label: _toast!),
                 ],
               ],
             ),
@@ -1435,7 +1547,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   /// 固定モード時、キャンバスを縦方向にシフトする量（-は上、+は下）
   double _verticalShift(double canvasHeight) {
-    if (_viewMode == VideoViewMode.shrink) return 0;
+    if (_effectiveViewMode == VideoViewMode.shrink) return 0;
     switch (_anchor) {
       case VerticalAnchor.top:
         // 動画の上部を可視領域に：シフト 0（元の位置で上が見える）
@@ -1460,8 +1572,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   Widget _buildCanvasContent() {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final canvasSize =
-            Size(constraints.maxWidth, constraints.maxHeight);
+        final canvasSize = Size(constraints.maxWidth, constraints.maxHeight);
         final scale = _fitScale(canvasSize);
         final videoRect = _videoRect(canvasSize);
         final ctrl = _videoController;
@@ -1470,128 +1581,131 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         return Transform.translate(
           offset: Offset(0, shiftY),
           child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _deselectLayer,
-          // 選択中レイヤーがあれば、矩形外からでも移動（1本指）と
-          // 回転・拡縮（2本指）ができる
-          onScaleStart: (_) {
-            final idx = _project.selectedLayerIndex;
-            if (idx < 0) return;
-            _onLayerGestureStart(idx);
-          },
-          onScaleUpdate: (d) {
-            final idx = _project.selectedLayerIndex;
-            if (idx < 0) return;
-            _transformLayer(idx, d, scale);
-          },
-          onScaleEnd: (_) => _onLayerGestureEnd(),
-          child: Stack(
-            clipBehavior: Clip.hardEdge,
-            children: [
-              if (ctrl != null)
-                Positioned.fromRect(
-                  rect: videoRect,
-                  child: VideoPlayer(ctrl),
-                ),
-              // モザイク効果（BackdropFilter で実フレームにフィルター適用）
-              for (int i = 0; i < _project.layers.length; i++)
-                if (_project.layers[i].visible &&
-                    _project.layers[i].hasContent &&
-                    _project.layers[i].isActiveAt(_currentTime))
-                  MosaicEffectLayer(
-                    key: ValueKey(
-                        'effect_${_project.layers[i].id}'),
-                    canvasRect: _layerCanvasRect(
-                        _project.layers[i], videoRect, scale),
-                    type: _project.layers[i].type,
-                    shape: _project.layers[i].shape,
-                    inverted: _project.layers[i].inverted,
-                    fillColor: _project.layers[i].fillColor,
-                    barAngle: _project.layers[i].barAngle,
-                    intensity: _project.layers[i]
-                        .getStateAt(_currentTime)
-                        .intensity,
-                    rotation: _project.layers[i]
-                        .getStateAt(_currentTime)
-                        .rotation,
-                    mediaScale: scale,
+            behavior: HitTestBehavior.opaque,
+            onTap: _deselectLayer,
+            // 選択中レイヤーがあれば、矩形外からでも移動（1本指）と
+            // 回転・拡縮（2本指）ができる
+            onScaleStart: (_) {
+              final idx = _project.selectedLayerIndex;
+              if (idx < 0) return;
+              _onLayerGestureStart(idx);
+            },
+            onScaleUpdate: (d) {
+              final idx = _project.selectedLayerIndex;
+              if (idx < 0) return;
+              _transformLayer(idx, d, scale);
+            },
+            onScaleEnd: (_) => _onLayerGestureEnd(),
+            child: Stack(
+              clipBehavior: Clip.hardEdge,
+              children: [
+                if (ctrl != null)
+                  Positioned.fromRect(
+                    rect: videoRect,
+                    child: VideoPlayer(ctrl),
                   ),
-              if (!_saving)
+                // モザイク効果（BackdropFilter で実フレームにフィルター適用）
                 for (int i = 0; i < _project.layers.length; i++)
                   if (_project.layers[i].visible &&
                       _project.layers[i].hasContent &&
                       _project.layers[i].isActiveAt(_currentTime))
-                    MosaicOverlay(
-                      key: ValueKey(
-                          'overlay_${_project.layers[i].id}'),
-                      layer: _project.layers[i],
+                    MosaicEffectLayer(
+                      key: ValueKey('effect_${_project.layers[i].id}'),
                       canvasRect: _layerCanvasRect(
-                          _project.layers[i], videoRect, scale),
-                      isSelected: i == _project.selectedLayerIndex,
-                      onTap: () => _selectLayer(i),
-                      onMove: (delta) => _moveLayer(i, delta, scale),
-                      onResize: (delta, corner) =>
-                          _resizeLayer(i, delta, corner, scale),
-                      onTransform: (d) => _transformLayer(i, d, scale),
-                      onGestureStart: () => _onLayerGestureStart(i),
-                      onGestureEnd: _onLayerGestureEnd,
+                        _project.layers[i],
+                        videoRect,
+                        scale,
+                      ),
+                      type: _project.layers[i].type,
+                      shape: _project.layers[i].shape,
+                      inverted: _project.layers[i].inverted,
+                      fillColor: _project.layers[i].fillColor,
+                      barAngle: _project.layers[i].barAngle,
+                      intensity: _project.layers[i]
+                          .getStateAt(_currentTime)
+                          .intensity,
+                      rotation: _project.layers[i]
+                          .getStateAt(_currentTime)
+                          .rotation,
+                      mediaScale: scale,
                     ),
-              // 選択中レイヤーの記録済みの動き（表示のみ）
-              if (!_saving && _showPath && _selectedPathLayer != null)
-                PathOverlay(
-                  key: ValueKey('path_${_selectedPathLayer!.id}'),
-                  pathKeyframes: _selectedPathLayer!.pathKeyframes,
-                  videoRect: videoRect,
-                  scale: scale,
-                  currentTime: _currentTime,
-                ),
-              if (_saving)
-                Positioned.fill(
-                  child: Container(
-                    color: Colors.black.withValues(alpha: 0.7),
-                    child: Center(
-                      child: SizedBox(
-                        width: 240,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('動画を書き出し中',
-                                style: AppTheme.textHeader),
-                            const SizedBox(height: 6),
-                            Text(
-                              '${(_saveProgress * 100).toStringAsFixed(0)}%',
-                              style: AppTheme.textBody.copyWith(
-                                color: AppTheme.accentBright,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 22,
+                if (!_saving)
+                  for (int i = 0; i < _project.layers.length; i++)
+                    if (_project.layers[i].visible &&
+                        _project.layers[i].hasContent &&
+                        _project.layers[i].isActiveAt(_currentTime))
+                      MosaicOverlay(
+                        key: ValueKey('overlay_${_project.layers[i].id}'),
+                        layer: _project.layers[i],
+                        canvasRect: _layerCanvasRect(
+                          _project.layers[i],
+                          videoRect,
+                          scale,
+                        ),
+                        isSelected: i == _project.selectedLayerIndex,
+                        onTap: () => _selectLayer(i),
+                        onMove: (delta) => _moveLayer(i, delta, scale),
+                        onResize: (delta, corner) =>
+                            _resizeLayer(i, delta, corner, scale),
+                        onTransform: (d) => _transformLayer(i, d, scale),
+                        onGestureStart: () => _onLayerGestureStart(i),
+                        onGestureEnd: _onLayerGestureEnd,
+                      ),
+                // 選択中レイヤーの記録済みの動き（表示のみ）
+                if (!_saving && _showPath && _selectedPathLayer != null)
+                  PathOverlay(
+                    key: ValueKey('path_${_selectedPathLayer!.id}'),
+                    pathKeyframes: _selectedPathLayer!.pathKeyframes,
+                    videoRect: videoRect,
+                    scale: scale,
+                    currentTime: _currentTime,
+                  ),
+                if (_saving)
+                  Positioned.fill(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.7),
+                      child: Center(
+                        child: SizedBox(
+                          width: 240,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('動画を書き出し中', style: AppTheme.textHeader),
+                              const SizedBox(height: 6),
+                              Text(
+                                '${(_saveProgress * 100).toStringAsFixed(0)}%',
+                                style: AppTheme.textBody.copyWith(
+                                  color: AppTheme.accentBright,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 22,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 12),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(3),
-                              child: LinearProgressIndicator(
-                                value: _saveProgress > 0
-                                    ? _saveProgress
-                                    : null,
-                                backgroundColor: AppTheme.bgHover,
-                                color: AppTheme.accent,
-                                minHeight: 6,
+                              const SizedBox(height: 12),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: LinearProgressIndicator(
+                                  value: _saveProgress > 0
+                                      ? _saveProgress
+                                      : null,
+                                  backgroundColor: AppTheme.bgHover,
+                                  color: AppTheme.accent,
+                                  minHeight: 6,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              'モザイクを焼き込んだ動画を\n生成しています',
-                              style: AppTheme.textCaption,
-                            ),
-                          ],
+                              const SizedBox(height: 10),
+                              Text(
+                                'モザイクを焼き込んだ動画を\n生成しています',
+                                style: AppTheme.textCaption,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            ),
           ),
         );
       },
@@ -1613,9 +1727,7 @@ class _StatusBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.15),
-        ),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1623,10 +1735,7 @@ class _StatusBadge extends StatelessWidget {
           Container(
             width: 8,
             height: 8,
-            decoration: BoxDecoration(
-              color: dotColor,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
           Text(
@@ -1717,10 +1826,11 @@ class _ErrorView extends StatelessWidget {
                   backgroundColor: AppTheme.accent,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 28, vertical: 14),
+                    horizontal: 28,
+                    vertical: 14,
+                  ),
                   shape: RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.circular(AppTheme.radiusMedium),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
                   ),
                 ),
               ),
@@ -1770,7 +1880,9 @@ class _ConfirmDialog extends StatelessWidget {
                   style: TextButton.styleFrom(
                     foregroundColor: AppTheme.textSecondary,
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 12),
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
                   ),
                   child: const Text('キャンセル'),
                 ),
@@ -1781,10 +1893,11 @@ class _ConfirmDialog extends StatelessWidget {
                     backgroundColor: confirmColor,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 12),
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
                     shape: RoundedRectangleBorder(
-                      borderRadius:
-                          BorderRadius.circular(AppTheme.radiusSmall),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                     ),
                   ),
                   child: Text(confirmLabel),

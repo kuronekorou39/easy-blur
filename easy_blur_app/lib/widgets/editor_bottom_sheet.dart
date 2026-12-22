@@ -111,7 +111,7 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final screenH = MediaQuery.of(context).size.height;
 
-    final collapsedHeight = 56.0 + bottomInset;
+    final collapsedHeight = 66.0 + bottomInset;
     final expandedHeight = (screenH * 0.58).clamp(380.0, 620.0);
 
     return AnimatedBuilder(
