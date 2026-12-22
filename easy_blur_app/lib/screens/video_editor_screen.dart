@@ -105,6 +105,29 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   bool _bufferingSignalUsable = true;
   static const int _seekSettleTimeoutMs = 5000;
 
+  // --- 再生の計測ログ ---
+  // シークや再生開始にかかった時間を logcat（タグ flutter）へ出す。
+  // 重い動画での待ち時間の内訳を実機で調べるためのもの
+  final Stopwatch _traceWatch = Stopwatch()..start();
+  bool? _traceBuffering;
+  bool? _tracePlaying;
+  bool _traceAdvancing = false;
+
+  void _trace(String message) {
+    debugPrint('[playback ${_traceWatch.elapsedMilliseconds}ms] $message');
+  }
+
+  void _traceControllerState() {
+    final v = _videoController?.value;
+    if (v == null) return;
+    if (v.isBuffering != _traceBuffering || v.isPlaying != _tracePlaying) {
+      _traceBuffering = v.isBuffering;
+      _tracePlaying = v.isPlaying;
+      _trace('player: buffering=${v.isBuffering} playing=${v.isPlaying} '
+          'pos=${v.position.inMilliseconds}');
+    }
+  }
+
   // 選択中レイヤーの動きの軌跡をキャンバスに表示するか
   bool _showPath = false;
 
@@ -193,6 +216,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       }
       final controller = VideoPlayerController.file(file);
       await controller.initialize();
+      controller.addListener(_traceControllerState);
+      _trace('init: size=${controller.value.size} '
+          'duration=${controller.value.duration.inMilliseconds} '
+          'file=${await file.length()}B');
 
       if (!mounted) {
         controller.dispose();
@@ -276,8 +303,15 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       }
 
       // 指示は出ているが映像が進んでいない間（シーク直後のデコード待ち
-      // など）は、停止ではなく処理中として表示する
-      final playLoading = playing && !actuallyPlaying && !advancing;
+      // など）は、停止ではなく処理中として表示する。プレーヤーの
+      // isPlaying は再生指示の時点で先に true になるため判定に使わない
+      final playLoading = playing && !advancing;
+      if (playing && advancing != _traceAdvancing) {
+        _trace(advancing
+            ? 'position advancing from ${pos.inMilliseconds}'
+            : 'position stalled at ${pos.inMilliseconds}');
+      }
+      _traceAdvancing = playing && advancing;
 
       final time = _syncClock(pos, playing);
       if (time != _currentTime ||
@@ -375,6 +409,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         _playing = true;
         _playLoading = true;
       });
+      _trace('play requested at ${_currentTime.inMilliseconds}'
+          '${atEnd ? ' (rewind from end)' : ''}');
       if (atEnd) {
         _resumeAfterScrub = true; // 巻き戻し完了後に play する
         _seekTo(Duration.zero);
@@ -453,6 +489,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           ..start();
         await ctrl.seekTo(next);
         final settled = await _waitSeekSettled(ctrl);
+        _trace('seek ${before.inMilliseconds} -> ${next.inMilliseconds}: '
+            '${sw.elapsedMilliseconds}ms'
+            '${settled ? '' : ' (superseded)'}'
+            '${_bufferingSignalUsable ? '' : ' (buffering signal off)'}');
         // シークの重さはキーフレーム間隔に依存するため、
         // 2秒以上離れた位置へのシークだけをサンプルとして採用する
         //（次のシークに割り込まれた分は所要時間が分からないので除く）
@@ -534,8 +574,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     _resumeAfterScrub = false;
     final ctrl = _videoController;
     if (ctrl == null || !mounted) return;
+    _trace('resume after seek');
     ctrl.play();
-    setState(() => _playing = true);
+    setState(() {
+      _playing = true;
+      _playLoading = true;
+    });
   }
 
   // --- レイヤー管理 ---
