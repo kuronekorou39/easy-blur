@@ -51,6 +51,19 @@ android {
     }
 }
 
+// 配布する APK は arm64 のみ。除外しないと、顔検出ライブラリの
+// 他アーキテクチャ版まで同梱されて APK が約 15MB 大きくなる。
+// デバッグビルドはエミュレータ（x86_64）でも動かせるよう対象外にする
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll(
+            "lib/x86/**",
+            "lib/x86_64/**",
+            "lib/armeabi-v7a/**",
+        )
+    }
+}
+
 flutter {
     source = "../.."
 }
