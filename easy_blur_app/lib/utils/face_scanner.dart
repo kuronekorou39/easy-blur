@@ -14,6 +14,30 @@ class FaceScanCancelledException implements Exception {
   String toString() => '顔検出はキャンセルされました';
 }
 
+/// 顔検出の途中経過（1コマ調べるごとに届く）
+class FaceScanProgress {
+  /// 調べ終えたコマ数
+  final int processed;
+
+  /// 調べるコマの総数
+  final int total;
+
+  /// いま調べたコマの動画内の時刻
+  final Duration time;
+
+  /// いま調べたコマで見つかった顔の数
+  final int faceCount;
+
+  const FaceScanProgress({
+    required this.processed,
+    required this.total,
+    required this.time,
+    required this.faceCount,
+  });
+
+  double get fraction => total > 0 ? processed / total : 0;
+}
+
 /// Android ネイティブ (Kotlin + ML Kit) で動画内の顔を検出する。
 /// 検出は端末内で行い、動画を外部へ送らない
 class FaceScanner {
@@ -25,7 +49,7 @@ class FaceScanner {
   /// サンプリング間隔の既定値。短いほど動きに追従するが検出に時間がかかる
   static const Duration defaultInterval = Duration(milliseconds: 200);
 
-  static final _progressController = StreamController<double>.broadcast();
+  static final _progressController = StreamController<FaceScanProgress>.broadcast();
   static bool _listenerRegistered = false;
 
   /// 顔検出に対応しているプラットフォームか
@@ -34,7 +58,15 @@ class FaceScanner {
   static void _registerListener() {
     if (_listenerRegistered) return;
     VideoProcessorChannel.listen('onFaceScanProgress', (arguments) {
-      _progressController.add((arguments as num).toDouble());
+      final map = arguments as Map<dynamic, dynamic>;
+      _progressController.add(
+        FaceScanProgress(
+          processed: (map['processed'] as num).toInt(),
+          total: (map['total'] as num).toInt(),
+          time: Duration(milliseconds: (map['timeMs'] as num).toInt()),
+          faceCount: (map['faceCount'] as num).toInt(),
+        ),
+      );
     });
     _listenerRegistered = true;
   }
@@ -49,14 +81,14 @@ class FaceScanner {
     required String videoPath,
     required Size videoSize,
     Duration interval = defaultInterval,
-    ValueChanged<double>? onProgress,
+    ValueChanged<FaceScanProgress>? onProgress,
   }) async {
     if (!isSupported) {
       throw UnsupportedError('顔の自動検出は Android のみ対応しています');
     }
     _registerListener();
 
-    StreamSubscription<double>? sub;
+    StreamSubscription<FaceScanProgress>? sub;
     if (onProgress != null) {
       sub = _progressController.stream.listen(onProgress);
     }

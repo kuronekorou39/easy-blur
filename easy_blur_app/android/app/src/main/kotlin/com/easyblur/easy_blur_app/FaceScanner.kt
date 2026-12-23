@@ -36,7 +36,8 @@ class FaceScanner {
      * @param intervalMs サンプリング間隔
      * @param videoWidth 動画の表示サイズ（回転補正後）の幅
      * @param videoHeight 動画の表示サイズ（回転補正後）の高さ
-     * @param onProgress 進捗 (0.0〜1.0)。呼び出し元のスレッドで呼ばれる
+     * @param onProgress 1コマ調べるごとの経過。(調べ終えたコマ数, 全コマ数,
+     *   そのコマの時刻ms, そのコマで見つかった顔の数)。呼び出し元のスレッドで呼ばれる
      * @return サンプルごとの `{timeMs, faces: [{cx, cy, w, h}]}`。
      *   座標は表示サイズの座標系（左上原点・px）。顔が無いサンプルも含む
      */
@@ -45,7 +46,7 @@ class FaceScanner {
         intervalMs: Long,
         videoWidth: Int,
         videoHeight: Int,
-        onProgress: (Double) -> Unit
+        onProgress: (Int, Int, Long, Int) -> Unit
     ): List<Map<String, Any>> {
         require(intervalMs > 0) { "サンプリング間隔が不正です" }
         require(videoWidth > 0 && videoHeight > 0) { "動画サイズが不正です" }
@@ -99,7 +100,7 @@ class FaceScanner {
                     }
                 }
                 samples.add(mapOf("timeMs" to timeMs.toInt(), "faces" to faces))
-                onProgress((i + 1).toDouble() / sampleCount)
+                onProgress(i + 1, sampleCount, timeMs, faces.size)
             }
             return samples
         } finally {

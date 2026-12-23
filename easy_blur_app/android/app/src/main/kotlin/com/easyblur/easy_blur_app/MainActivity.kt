@@ -88,11 +88,16 @@ class MainActivity : FlutterActivity() {
                                 intervalMs = intervalMs,
                                 videoWidth = videoWidth,
                                 videoHeight = videoHeight,
-                                onProgress = { progress ->
+                                onProgress = { processed, total, timeMs, faceCount ->
                                     runOnUiThread {
                                         channel.invokeMethod(
                                             "onFaceScanProgress",
-                                            progress
+                                            mapOf(
+                                                "processed" to processed,
+                                                "total" to total,
+                                                "timeMs" to timeMs.toInt(),
+                                                "faceCount" to faceCount
+                                            )
                                         )
                                     }
                                 }

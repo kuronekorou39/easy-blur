@@ -14,6 +14,7 @@ import '../utils/theme.dart';
 import '../utils/video_exporter.dart';
 import '../widgets/compact_playback_bar.dart';
 import '../widgets/editor_bottom_sheet.dart';
+import '../widgets/face_scan_card.dart';
 import '../widgets/floating_action_button_row.dart';
 import '../widgets/layer_panel.dart';
 import '../widgets/layer_side_panel.dart';
@@ -149,7 +150,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _useSidePanel ? VideoViewMode.shrink : _viewMode;
 
   // 顔の自動検出の進捗（0.0〜1.0）。実行中でなければ null
-  double? _faceScanProgress;
+  final ValueNotifier<FaceScanStatus?> _faceScan = ValueNotifier(null);
 
   // 選択中レイヤーの動きの軌跡をキャンバスに表示するか
   bool _showPath = false;
@@ -363,6 +364,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     _toastTimer?.cancel();
     _clockTicker.dispose();
     _frameTick.dispose();
+    // 検出の途中で画面を閉じたら、裏で解析を続けさせない
+    if (_faceScan.value != null) FaceScanner.cancel();
+    _faceScan.dispose();
     _videoController?.dispose();
     super.dispose();
   }
@@ -702,23 +706,36 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   /// として追加し、そのまま手で直せるようにする
   Future<void> _detectFaces() async {
     final ctrl = _videoController;
-    if (ctrl == null || _saving || _faceScanProgress != null) return;
+    if (ctrl == null || _saving) return;
+    if (_faceScan.value != null) {
+      _showToast('顔を検出中です');
+      return;
+    }
 
-    _resumeAfterScrub = false;
-    ctrl.pause();
-    _stopClock();
-    setState(() {
-      _playing = false;
-      _playLoading = false;
-      _faceScanProgress = 0;
-    });
+    // 検出は裏で進め、その間も編集を続けられるようにする。
+    // 経過は ValueNotifier で配り、画面全体の再構築を避ける
+    final stopwatch = Stopwatch()..start();
+    var maxFaces = 0;
+    var framesWithFaces = 0;
+    setState(() => _faceScan.value = const FaceScanStatus());
 
     try {
       final samples = await FaceScanner.scan(
         videoPath: _project.mediaPath,
         videoSize: _videoSize,
-        onProgress: (v) {
-          if (mounted) setState(() => _faceScanProgress = v);
+        onProgress: (p) {
+          if (!mounted) return;
+          maxFaces = math.max(maxFaces, p.faceCount);
+          if (p.faceCount > 0) framesWithFaces++;
+          _faceScan.value = FaceScanStatus(
+            processed: p.processed,
+            total: p.total,
+            time: p.time,
+            facesNow: p.faceCount,
+            maxFaces: maxFaces,
+            framesWithFaces: framesWithFaces,
+            elapsed: stopwatch.elapsed,
+          );
         },
       );
       if (!mounted) return;
@@ -756,7 +773,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         color: AppTheme.danger,
       );
     } finally {
-      if (mounted) setState(() => _faceScanProgress = null);
+      if (mounted) setState(() => _faceScan.value = null);
     }
   }
 
@@ -1185,6 +1202,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   Future<void> _saveVideo() async {
     if (_videoController == null || _saving) return;
+    // 書き出しと顔検出はどちらも動画を読み続けるので同時には動かさない
+    if (_faceScan.value != null) {
+      _showToast('顔の検出が終わってから保存できます');
+      return;
+    }
 
     // 焼き込みは Android のネイティブ実装しかない
     if (!Platform.isAndroid) {
@@ -1374,6 +1396,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     // 選択中レイヤーの表示範囲・キーフレームをシークバーに重ねて、
     // シートを開かなくても時間方向の配置を俯瞰できるようにする
     final selectedLayer = _project.selectedLayer;
+    final useSidePanel = _useSidePanel;
     final playbackBar = CompactPlaybackBar(
       isPlaying: _playing,
       isLoading: _playLoading,
@@ -1399,9 +1422,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       motionEnd: selectedLayer != null && selectedLayer.hasMotion
           ? selectedLayer.pathKeyframes.last.time
           : null,
+      // 下にシートが無いときは再生バーが画面の下端になる
+      bottomInset: useSidePanel ? MediaQuery.of(context).padding.bottom : 0,
     );
 
-    final useSidePanel = _useSidePanel;
     final Widget? bottomSheet = useSidePanel
         ? null
         : EditorBottomSheet(
@@ -1473,52 +1497,52 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _sidePanelMaxWidth,
     );
 
+    // 顔検出の経過。検出していない間は高さ 0
+    final faceScanCard = ValueListenableBuilder<FaceScanStatus?>(
+      valueListenable: _faceScan,
+      builder: (context, status, _) => status == null
+          ? const SizedBox.shrink()
+          : FaceScanCard(status: status, onCancel: FaceScanner.cancel),
+    );
+
     return Stack(
       children: [
         Column(
           children: [
             SizedBox(height: topMargin),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              // 左パネルは動画に重ねる（開閉で動画の大きさを変えない）
+              child: Stack(
                 children: [
-                  if (sidePanel != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: SizedBox(width: sidePanelWidth, child: sidePanel),
-                    ),
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              sidePanel != null ? 8 : 12,
-                              0,
-                              12,
-                              8,
-                            ),
-                            child: _buildCanvas(),
-                          ),
-                        ),
-                        if (useSidePanel && !_sidePanelOpen)
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            child: LayerSidePanelTab(
-                              layerCount: _project.layers.length,
-                              onTap: () =>
-                                  setState(() => _sidePanelOpen = true),
-                            ),
-                          ),
-                      ],
+                  Positioned.fill(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      child: _buildCanvas(),
                     ),
                   ),
+                  if (sidePanel != null)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 8,
+                      width: sidePanelWidth,
+                      child: sidePanel,
+                    ),
+                  if (useSidePanel && !_sidePanelOpen)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      child: LayerSidePanelTab(
+                        layerCount: _project.layers.length,
+                        onTap: () => setState(() => _sidePanelOpen = true),
+                      ),
+                    ),
                 ],
               ),
             ),
             // 縮小モード：通常のカラム配置（キャンバスが圧迫される）
             if (_effectiveViewMode == VideoViewMode.shrink) ...[
+              faceScanCard,
               playbackBar,
               ?bottomSheet,
             ],
@@ -1534,7 +1558,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
               ignoring: false,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: [playbackBar, ?bottomSheet],
+                children: [faceScanCard, playbackBar, ?bottomSheet],
               ),
             ),
           ),
@@ -1588,13 +1612,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             ),
           ),
         ),
-        if (_faceScanProgress != null)
-          Positioned.fill(
-            child: _FaceScanOverlay(
-              progress: _faceScanProgress!,
-              onCancel: FaceScanner.cancel,
-            ),
-          ),
         // 出力プレビューは全UIの最前面に重ねる
         if (_showingPreview && _videoController != null)
           ListenableBuilder(
@@ -1786,61 +1803,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           ),
         );
       },
-    );
-  }
-}
-
-/// 顔の検出中に画面全体へ重ねる進捗表示（中止できる）
-class _FaceScanOverlay extends StatelessWidget {
-  final double progress;
-  final VoidCallback onCancel;
-
-  const _FaceScanOverlay({required this.progress, required this.onCancel});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: Colors.black.withValues(alpha: 0.75),
-      alignment: Alignment.center,
-      child: SizedBox(
-        width: 240,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('顔を検出中', style: AppTheme.textHeader),
-            const SizedBox(height: 6),
-            Text(
-              '${(progress * 100).toStringAsFixed(0)}%',
-              style: AppTheme.textBody.copyWith(
-                color: AppTheme.accentBright,
-                fontWeight: FontWeight.w700,
-                fontSize: 22,
-              ),
-            ),
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: progress > 0 ? progress : null,
-                backgroundColor: AppTheme.bgHover,
-                color: AppTheme.accent,
-                minHeight: 6,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '動画を端末内で解析しています。\n結果はレイヤーとして追加され、あとから直せます',
-              style: AppTheme.textCaption,
-            ),
-            const SizedBox(height: 16),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(onPressed: onCancel, child: const Text('中止')),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -38,6 +38,10 @@ class CompactPlaybackBar extends StatefulWidget {
   final Duration? motionStart;
   final Duration? motionEnd;
 
+  /// バーの下に足す余白。画面下端に置くとき、端末のナビゲーション領域
+  /// （ジェスチャーバーなど）の高さを渡す
+  final double bottomInset;
+
   const CompactPlaybackBar({
     super.key,
     required this.isPlaying,
@@ -56,6 +60,7 @@ class CompactPlaybackBar extends StatefulWidget {
     this.layerEnd,
     this.motionStart,
     this.motionEnd,
+    this.bottomInset = 0,
   });
 
   @override
@@ -236,7 +241,7 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
         widget.playbackSpeed != 1.0 || _zoom > 1.0 || widget.isMuted;
 
     return Container(
-      padding: const EdgeInsets.only(top: 2, bottom: 8),
+      padding: EdgeInsets.only(top: 2, bottom: 8 + widget.bottomInset),
       decoration: BoxDecoration(
         color: AppTheme.bgSecondary.withValues(alpha: 0.4),
         border: Border(
