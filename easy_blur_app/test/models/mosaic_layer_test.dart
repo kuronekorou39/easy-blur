@@ -90,4 +90,19 @@ void main() {
         const Size(10, 10));
     expect(restored.pathKeyframes, hasLength(3));
   });
+
+  test('種類を変えると、強度はその種類の上限に収まる', () {
+    final layer = movingLayer();
+    layer.addStyleKeyframe(StylePoint(
+      time: Duration.zero,
+      size: const Size(10, 10),
+      intensity: MosaicLayer.maxIntensityOf(MosaicType.pixelate),
+    ));
+
+    layer.changeType(MosaicType.blur);
+
+    expect(layer.type, MosaicType.blur);
+    expect(layer.styleKeyframes.single.intensity,
+        MosaicLayer.maxIntensityOf(MosaicType.blur));
+  });
 }

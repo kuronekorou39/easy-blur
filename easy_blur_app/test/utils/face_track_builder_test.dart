@@ -168,6 +168,26 @@ void main() {
       expect(size.height, closeTo(160 * FaceTrackBuilder.sizeMargin, 0.001));
     });
 
+    test('粗さは顔の大きさに合わせる', () {
+      MosaicLayer build(double faceWidth) => _build(
+            [
+              for (int i = 0; i < 4; i++)
+                _sample(i, [_face(960, 540, w: faceWidth, h: faceWidth)]),
+            ],
+          ).single;
+      double block(MosaicLayer layer) =>
+          layer.styleKeyframes.single.intensity *
+          MosaicLayer.pixelBlockPerIntensity;
+
+      for (final width in [120.0, 300.0, 1000.0]) {
+        expect(width / block(build(width)),
+            closeTo(FaceTrackBuilder.blocksPerFace, 0.001));
+      }
+      // 小さい顔でも、手で追加したときの初期値より細かくしない
+      expect(build(30).styleKeyframes.single.intensity,
+          StylePoint.defaultIntensity);
+    });
+
     test('サイズは動画サイズを超えない', () {
       const small = Size(320, 240);
       final layers = _build(

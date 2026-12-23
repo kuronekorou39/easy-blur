@@ -830,7 +830,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   void _onTypeChanged(MosaicType type) {
     final layer = _project.selectedLayer;
     if (layer == null) return;
-    setState(() => layer.type = type);
+    setState(() => layer.changeType(type));
     _scheduleSave();
   }
 

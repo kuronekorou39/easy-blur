@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../utils/theme.dart';
@@ -870,6 +871,24 @@ class _LayerTile extends StatelessWidget {
     );
   }
 
+  double get _intensityRange =>
+      MosaicLayer.maxIntensityOf(layer.type) - MosaicLayer.minIntensity;
+
+  /// スライダーの目盛りの偏り。上限の大きいモザイクでは、よく使う細かい側を
+  /// 調整しやすいように、右へ行くほど大きく変わるようにする
+  double get _intensityCurve => layer.type == MosaicType.pixelate ? 2 : 1;
+
+  double _intensityToSlider(double intensity) => math
+      .pow(
+          ((intensity - MosaicLayer.minIntensity) / _intensityRange)
+              .clamp(0.0, 1.0),
+          1 / _intensityCurve)
+      .toDouble();
+
+  double _sliderToIntensity(double value) =>
+      MosaicLayer.minIntensity +
+      _intensityRange * math.pow(value, _intensityCurve);
+
   /// 基本の項目: 効果・（塗り系の）色・強度
   Widget _buildBasicProperties(LayerState state) {
     return Column(
@@ -893,10 +912,8 @@ class _LayerTile extends StatelessWidget {
             ),
             Expanded(
               child: Slider(
-                value: state.intensity.clamp(2, 60),
-                min: 2,
-                max: 60,
-                onChanged: onIntensityChanged,
+                value: _intensityToSlider(state.intensity),
+                onChanged: (v) => onIntensityChanged(_sliderToIntensity(v)),
               ),
             ),
           ],

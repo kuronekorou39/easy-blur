@@ -8,7 +8,8 @@ import '../models/models.dart';
 /// プロジェクトの永続化を担うストレージ。
 ///
 /// - 保存先: `ApplicationDocumentsDirectory/projects/<id>.json`
-/// - メディア: `ApplicationDocumentsDirectory/media/<id><拡張子>`
+/// - メディア: `ApplicationDocumentsDirectory/media/<id>/<元のファイル名>`
+///   （v0.13.1 より前の版では `media/<id><拡張子>` に置いたことがある）
 ///   （ピッカーが返すキャッシュ上のコピーは OS に消されうるため、
 ///   取り込み時にここへ移して自前で保持する）
 /// - 自動保存: `requestSave` を呼ぶとデバウンスで500ms後に書き込み
@@ -78,13 +79,20 @@ class ProjectStorage {
     if (p.isWithin(mediaDir.path, project.mediaPath)) return;
     // iOS ではアプリの更新などで保存領域の絶対パスが変わる。保存領域の
     // 同じ場所にファイルが残っていれば、そちらを指し直す
-    final relocated = p.join(
-        mediaDir.path, project.id, p.basename(project.mediaPath));
-    if (!await File(project.mediaPath).exists() &&
-        await File(relocated).exists()) {
-      project.mediaPath = relocated;
-      await _write(project);
-      return;
+    if (!await File(project.mediaPath).exists()) {
+      final name = p.basename(project.mediaPath);
+      final candidates = [
+        p.join(mediaDir.path, project.id, name),
+        // 旧バージョンの置き場所。ファイル名がプロジェクトの ID になっている
+        if (p.basenameWithoutExtension(name) == project.id)
+          p.join(mediaDir.path, name),
+      ];
+      for (final path in candidates) {
+        if (!await File(path).exists()) continue;
+        project.mediaPath = path;
+        await _write(project);
+        return;
+      }
     }
     final cacheDir = await getTemporaryDirectory();
     if (!p.isWithin(cacheDir.path, project.mediaPath)) return;

@@ -133,7 +133,6 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
       layer.addStyleKeyframe(StylePoint(
         time: Duration.zero,
         size: Size(_imageSize.width * 0.35, _imageSize.height * 0.22),
-        intensity: 20,
       ));
     });
     _scheduleSave();
@@ -192,7 +191,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
   void _onTypeChanged(MosaicType type) {
     final layer = _project.selectedLayer;
     if (layer == null) return;
-    setState(() => layer.type = type);
+    setState(() => layer.changeType(type));
     _scheduleSave();
   }
 

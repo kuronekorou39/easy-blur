@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 enum MosaicType {
@@ -37,6 +38,8 @@ class PathPoint {
 
 /// 基準キーフレーム。サイズ・回転・強度を持ち、経路とは独立して補間される
 class StylePoint {
+  static const double defaultIntensity = 20.0;
+
   final Duration time;
   Size size;
   double rotation;
@@ -46,7 +49,7 @@ class StylePoint {
     required this.time,
     required this.size,
     this.rotation = 0.0,
-    this.intensity = 20.0,
+    this.intensity = defaultIntensity,
   });
 
   Map<String, dynamic> toJson() => {
@@ -62,7 +65,7 @@ class StylePoint {
         size: Size(
             (json['sizeW'] as num).toDouble(), (json['sizeH'] as num).toDouble()),
         rotation: (json['rotation'] as num?)?.toDouble() ?? 0.0,
-        intensity: (json['intensity'] as num?)?.toDouble() ?? 20.0,
+        intensity: (json['intensity'] as num?)?.toDouble() ?? defaultIntensity,
       );
 }
 
@@ -82,6 +85,19 @@ class LayerState {
 }
 
 class MosaicLayer {
+  /// 強度1あたりの、モザイクのブロック1辺とぼかしの標準偏差
+  /// （どちらも画像・動画のピクセル）。編集中の表示と画像の保存はこの値を
+  /// 使い、動画の書き出し（MosaicRenderer.kt）にも同じ値を定義している
+  static const double pixelBlockPerIntensity = 0.5;
+  static const double blurSigmaPerIntensity = 3.0;
+
+  static const double minIntensity = 2;
+
+  /// 強度の上限。モザイクは、画面いっぱいに映った顔でも隠れる粗さまで
+  /// 上げられるように広く取る
+  static double maxIntensityOf(MosaicType type) =>
+      type == MosaicType.pixelate ? 600 : 60;
+
   String id;
   String name;
   MosaicType type;
@@ -134,6 +150,15 @@ class MosaicLayer {
   })  : pathKeyframes = pathKeyframes ?? [],
         styleKeyframes = styleKeyframes ?? [];
 
+  /// 効果の種類を変える。強度の上限は種類ごとに違うので、その範囲に収める
+  void changeType(MosaicType newType) {
+    type = newType;
+    final limit = maxIntensityOf(newType);
+    for (final s in styleKeyframes) {
+      s.intensity = math.min(s.intensity, limit);
+    }
+  }
+
   /// 描画に必要なキーフレームが揃っているか
   bool get hasContent => pathKeyframes.isNotEmpty && styleKeyframes.isNotEmpty;
 
@@ -184,7 +209,7 @@ class MosaicLayer {
   LayerState getStateAt(Duration time) {
     Size size = const Size(100, 100);
     double rotation = 0.0;
-    double intensity = 20.0;
+    double intensity = StylePoint.defaultIntensity;
     if (styleKeyframes.isNotEmpty) {
       final t = _segment(styleKeyframes.map((s) => s.time).toList(), time);
       if (t == null) {

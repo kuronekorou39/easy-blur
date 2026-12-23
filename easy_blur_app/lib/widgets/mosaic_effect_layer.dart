@@ -32,7 +32,7 @@ class MosaicEffectLayer extends StatelessWidget {
   final double barAngle;
 
   /// キャンバス座標と動画座標の比率（キャンバスpx / 動画px）。
-  /// ピクセレートのブロックサイズを出力と一致させるために使う
+  /// モザイクの粗さとぼかしの強さを出力と一致させるために使う
   final double mediaScale;
 
   const MosaicEffectLayer({
@@ -87,10 +87,13 @@ class MosaicEffectLayer extends StatelessWidget {
   Widget _buildEffect() {
     switch (type) {
       case MosaicType.blur:
+        // 出力と同じ強さになるよう、動画ピクセル基準の値を換算する
+        final sigma =
+            intensity * MosaicLayer.blurSigmaPerIntensity * mediaScale;
         return BackdropFilter(
           filter: ImageFilter.blur(
-            sigmaX: intensity * 0.8,
-            sigmaY: intensity * 0.8,
+            sigmaX: sigma,
+            sigmaY: sigma,
             tileMode: TileMode.clamp,
           ),
           child: const SizedBox.expand(),
@@ -99,12 +102,13 @@ class MosaicEffectLayer extends StatelessWidget {
       case MosaicType.pixelate:
         // ピクセレートは Flutter 標準では量子化シェーダーがないため、
         // ブラー + 格子線パターンの2段で疑似再現。
-        // 出力(OpenGL)は「ブロック = intensity * 0.5 動画ピクセル」で
+        // 出力(OpenGL)は動画ピクセル基準のブロックサイズで
         // 量子化するので、同じサイズをキャンバス座標に換算して使い、
         // ブラーはブロック内平均に相当する強さに抑えて出力との
         // 見た目の乖離（粗さの印象差）を小さくする
         final blockCanvas =
-            math.max(2.0, intensity * 0.5) * mediaScale;
+            math.max(2.0, intensity * MosaicLayer.pixelBlockPerIntensity) *
+                mediaScale;
         return Stack(
           children: [
             Positioned.fill(

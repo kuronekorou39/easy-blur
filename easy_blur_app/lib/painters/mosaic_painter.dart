@@ -160,7 +160,8 @@ class MosaicPainter extends CustomPainter {
       canvas.drawRect(rect, Paint()..color = Colors.grey);
       return;
     }
-    final blockSize = max(2.0, intensity * scale * 0.5);
+    final blockSize = max(
+        2.0, intensity * scale * MosaicLayer.pixelBlockPerIntensity);
     final cellsX = (rect.width / blockSize).ceil();
     final cellsY = (rect.height / blockSize).ceil();
     // ニアレストネイバーで 1×1 サンプリング → ブロックに拡大描画
@@ -245,7 +246,8 @@ class MosaicPainter extends CustomPainter {
       Canvas canvas, Rect rect, double intensity, double scale, Rect imageDst) {
     // sigma はキャンバス座標系。pixelate/noise と同様に scale を掛けて
     // 「画像に対する相対的なブラー量」を保存・プレビューで揃える。
-    final sigma = max(1.0, intensity * scale * 3.0);
+    final sigma =
+        max(1.0, intensity * scale * MosaicLayer.blurSigmaPerIntensity);
     final paint = Paint()
       ..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
     canvas.saveLayer(rect, paint);

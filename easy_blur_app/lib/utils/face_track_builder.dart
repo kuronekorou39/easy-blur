@@ -34,6 +34,10 @@ class FaceTrackBuilder {
   /// 顔の最大サイズに掛ける余白
   static const double sizeMargin = 1.3;
 
+  /// モザイクで顔の幅を何ブロックに分けるか。固定の粗さだと、大きく映った
+  /// 顔ほど細かく見えて隠れないため、顔の大きさに合わせる
+  static const double blocksPerFace = 6;
+
   /// 経路の間引きで許す位置のずれ（動画の長辺に対する比率）と、その下限 (px)。
   /// 手動記録後の間引きと同じ値
   static const double simplifyRatio = 0.003;
@@ -84,6 +88,7 @@ class FaceTrackBuilder {
               math.min(track.maxWidth * sizeMargin, videoSize.width),
               math.min(track.maxHeight * sizeMargin, videoSize.height),
             ),
+            intensity: _intensityFor(track.maxWidth),
           ),
         ],
       );
@@ -92,6 +97,13 @@ class FaceTrackBuilder {
     }
     return layers;
   }
+
+  /// 幅 [faceWidth] の顔が [blocksPerFace] ブロックになる強度。
+  /// 小さい顔でも、手で追加したときの初期値より細かくはしない
+  static double _intensityFor(double faceWidth) =>
+      (faceWidth / blocksPerFace / MosaicLayer.pixelBlockPerIntensity).clamp(
+          StylePoint.defaultIntensity,
+          MosaicLayer.maxIntensityOf(MosaicType.pixelate));
 
   /// サンプル間で同じ顔を対応づけ、軌跡にまとめる（貪欲法）
   static List<_Track> _track(List<FaceSample> samples, Duration interval) {
