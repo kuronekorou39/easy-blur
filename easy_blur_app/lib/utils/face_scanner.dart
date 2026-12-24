@@ -46,8 +46,10 @@ class FaceScanner {
   /// ネイティブ側が返すキャンセル時のエラーコード
   static const _cancelledCode = 'FACE_SCAN_CANCELLED';
 
-  /// サンプリング間隔の既定値。短いほど動きに追従するが検出に時間がかかる
-  static const Duration defaultInterval = Duration(milliseconds: 200);
+  /// サンプリング間隔の既定値。短いほど動きに追従するが検出に時間がかかる。
+  /// 30fps の動画で2コマに1回。これより粗いと、カメラを振ったときなどに
+  /// 一瞬だけ映る顔を取りこぼしやすい
+  static const Duration defaultInterval = Duration(milliseconds: 67);
 
   static final _progressController = StreamController<FaceScanProgress>.broadcast();
   static bool _listenerRegistered = false;

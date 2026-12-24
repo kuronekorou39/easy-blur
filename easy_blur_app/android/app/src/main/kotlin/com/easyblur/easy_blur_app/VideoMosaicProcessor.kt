@@ -199,13 +199,13 @@ private class ProcessHelper(
         val videoExtractor = MediaExtractor().apply { setDataSource(inputPath) }
         val audioExtractor = MediaExtractor().apply { setDataSource(inputPath) }
 
-        val videoTrackIndex = selectTrack(videoExtractor, "video/")
+        val videoTrackIndex = VideoDecoders.selectTrack(videoExtractor, "video/")
         if (videoTrackIndex < 0) throw RuntimeException("ビデオトラックが見つかりません")
         videoExtractor.selectTrack(videoTrackIndex)
         val inputVideoFormat =
             videoExtractor.getTrackFormat(videoTrackIndex)
 
-        val audioTrackIndex = selectTrack(audioExtractor, "audio/")
+        val audioTrackIndex = VideoDecoders.selectTrack(audioExtractor, "audio/")
         if (audioTrackIndex >= 0) {
             audioExtractor.selectTrack(audioTrackIndex)
         }
@@ -255,13 +255,9 @@ private class ProcessHelper(
         renderer.setup()
 
         // デコーダー設定（SurfaceTexture 出力）
-        val decoder = MediaCodec.createDecoderByType(
-            inputVideoFormat.getString(MediaFormat.KEY_MIME)!!
-        )
         // デコーダーは回転前のサイズで動く
         val outputSurface = OutputSurface(renderer.oesTextureId)
-        decoder.configure(inputVideoFormat, outputSurface.surface, null, 0)
-        decoder.start()
+        val decoder = VideoDecoders.start(inputVideoFormat, outputSurface.surface)
 
         // MediaMuxer
         val muxer = MediaMuxer(
@@ -450,15 +446,6 @@ private class ProcessHelper(
             videoExtractor.release()
             audioExtractor.release()
         }
-    }
-
-    private fun selectTrack(extractor: MediaExtractor, mimePrefix: String): Int {
-        for (i in 0 until extractor.trackCount) {
-            val fmt = extractor.getTrackFormat(i)
-            val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
-            if (mime.startsWith(mimePrefix)) return i
-        }
-        return -1
     }
 
     private data class AudioSample(

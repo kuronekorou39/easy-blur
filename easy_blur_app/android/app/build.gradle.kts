@@ -40,6 +40,12 @@ android {
     }
 
     buildTypes {
+        // 開発用のビルドは別アプリとして入るようにする。リリース版とは署名が
+        // 違って上書きできず、入れ直すと編集中のプロジェクトが消えるため
+        debug {
+            applicationIdSuffix = ".dev"
+        }
+        maybeCreate("profile").applicationIdSuffix = ".dev"
         release {
             // KEYSTORE_PATH 環境変数がある場合は release signing、なければ debug signing
             signingConfig = if (!System.getenv("KEYSTORE_PATH").isNullOrEmpty()) {

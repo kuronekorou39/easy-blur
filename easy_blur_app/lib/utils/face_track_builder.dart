@@ -14,25 +14,35 @@ class FaceSample {
 
 /// 顔検出の結果（サンプル列）を、人物ごとのモザイクレイヤーへ変換する
 class FaceTrackBuilder {
-  /// 検出が抜けても同じ人物の軌跡として繋ぐ、連続サンプル数の上限
-  static const int maxMissedSamples = 3;
+  /// 検出が抜けても同じ人物の軌跡として繋ぐ時間の上限
+  static const Duration maxGap = Duration(milliseconds: 800);
 
-  /// 軌跡として採用する最小の検出回数。これ未満は誤検出とみなして捨てる
-  static const int minDetections = 3;
+  /// 軌跡として採用する最小の検出回数。これ未満は誤検出とみなして捨てる。
+  /// 多くすると、一瞬だけ映る顔も捨ててしまう
+  static const int minDetections = 2;
 
   /// 同じ顔とみなす矩形の重なり（IoU）の下限
   static const double minIou = 0.2;
 
   /// 重なりが足りなくても同じ顔とみなす中心間距離の上限
-  /// （2つの矩形の大きいほうの辺に対する比率）
-  static const double maxCenterDistanceRatio = 1.0;
+  /// （2つの矩形の大きいほうの辺に対する比率）。カメラを素早く振ると
+  /// サンプルの間に顔の幅以上動くことがある
+  static const double maxCenterDistanceRatio = 2.0;
 
   /// 同じ顔とみなす面積比（小さいほう / 大きいほう）の下限。
   /// 近くに出た大きさの違いすぎる検出を別の顔として扱う
   static const double minAreaRatio = 0.25;
 
+  /// 最初と最後の検出の前後に足す時間。検出できない角度や大きさのまま
+  /// 映っている間も隠すため
+  static const Duration timeMargin = Duration(milliseconds: 200);
+
   /// 顔の最大サイズに掛ける余白
   static const double sizeMargin = 1.3;
+
+  /// 枠の大きさの上限（動画の幅・高さに対する比率）。画面いっぱいに映った
+  /// 顔は中心が端に寄ることがあるので、動画より大きい枠も許す
+  static const double maxSizeRatio = 1.5;
 
   /// モザイクで顔の幅を何ブロックに分けるか。固定の粗さだと、大きく映った
   /// 顔ほど細かく見えて隠れないため、顔の大きさに合わせる
@@ -45,15 +55,14 @@ class FaceTrackBuilder {
 
   /// [samples] から人物ごとのレイヤーを作る。
   ///
-  /// [interval] は検出時のサンプリング間隔、[videoDuration] は動画の長さ。
-  /// 返るレイヤーは出現順で、名前は「顔 1」「顔 2」…
+  /// [videoDuration] は動画の長さ。返るレイヤーはほぼ出現順
+  /// （[_coarserOnTop] を参照）で、名前は並び順に「顔 1」「顔 2」…
   static List<MosaicLayer> build({
     required List<FaceSample> samples,
     required Size videoSize,
-    required Duration interval,
     required Duration videoDuration,
   }) {
-    final tracks = _track(samples, interval)
+    final tracks = _track(samples)
         .where((t) => t.points.length >= minDetections)
         .toList()
       ..sort((a, b) => a.firstTime.compareTo(b.firstTime));
@@ -66,12 +75,12 @@ class FaceTrackBuilder {
     final layers = <MosaicLayer>[];
     for (int i = 0; i < tracks.length; i++) {
       final track = tracks[i];
-      final start = track.firstTime - interval;
-      final end = track.lastTime + interval;
+      final start = track.firstTime - timeMargin;
+      final end = track.lastTime + timeMargin;
       final layer = MosaicLayer(
         // 既存の addLayer と同じ形式。同時に複数作るので連番で区別する
         id: 'layer_${idBase}_$i',
-        name: '顔 ${i + 1}',
+        name: '',
         type: MosaicType.pixelate,
         shape: MosaicShape.ellipse,
         startTime: start < Duration.zero ? Duration.zero : start,
@@ -85,8 +94,10 @@ class FaceTrackBuilder {
             time: track.firstTime,
             // サイズは時間で変えられないため、最も大きく映った時点に合わせる
             size: Size(
-              math.min(track.maxWidth * sizeMargin, videoSize.width),
-              math.min(track.maxHeight * sizeMargin, videoSize.height),
+              math.min(track.maxWidth * sizeMargin,
+                  videoSize.width * maxSizeRatio),
+              math.min(track.maxHeight * sizeMargin,
+                  videoSize.height * maxSizeRatio),
             ),
             intensity: _intensityFor(track.maxWidth),
           ),
@@ -95,7 +106,32 @@ class FaceTrackBuilder {
       layer.simplifyPath(tolerance);
       layers.add(layer);
     }
-    return layers;
+    final ordered = _coarserOnTop(layers);
+    for (int i = 0; i < ordered.length; i++) {
+      ordered[i].name = '顔 ${i + 1}';
+    }
+    return ordered;
+  }
+
+  /// 同じ時間に映るレイヤーどうしでは、粗いモザイクが上に来る順に並べる。
+  /// それ以外は元の順のまま。モザイクは元の映像から作られるので、大きい顔の
+  /// 上に小さい顔のモザイクが重なると、そこだけ大きい顔が細かく見えてしまう
+  static List<MosaicLayer> _coarserOnTop(List<MosaicLayer> layers) {
+    double intensity(MosaicLayer l) => l.styleKeyframes.first.intensity;
+    bool mustBeBelow(MosaicLayer a, MosaicLayer b) =>
+        intensity(a) < intensity(b) &&
+        a.startTime < b.endTime &&
+        b.startTime < a.endTime;
+
+    final rest = [...layers];
+    final ordered = <MosaicLayer>[];
+    while (rest.isNotEmpty) {
+      final next =
+          rest.firstWhere((l) => !rest.any((o) => mustBeBelow(o, l)));
+      rest.remove(next);
+      ordered.add(next);
+    }
+    return ordered;
   }
 
   /// 幅 [faceWidth] の顔が [blocksPerFace] ブロックになる強度。
@@ -106,9 +142,8 @@ class FaceTrackBuilder {
           MosaicLayer.maxIntensityOf(MosaicType.pixelate));
 
   /// サンプル間で同じ顔を対応づけ、軌跡にまとめる（貪欲法）
-  static List<_Track> _track(List<FaceSample> samples, Duration interval) {
+  static List<_Track> _track(List<FaceSample> samples) {
     final sorted = [...samples]..sort((a, b) => a.time.compareTo(b.time));
-    final maxGap = interval * (maxMissedSamples + 1);
     final tracks = <_Track>[];
 
     for (final sample in sorted) {

@@ -53,6 +53,8 @@ dart run flutter_launcher_icons     # assets/icon/ の PNG からランチャー
 
 - 編集中のプレビューは `lib/painters/mosaic_painter.dart`（`CustomPainter`）が Flutter 側で描画する。
 - 実際の動画書き出しは `lib/utils/video_exporter.dart` が `MethodChannel`（`com.easyblur.easy_blur_app/video_processor`）経由で Android ネイティブ側に処理を委譲する。ネイティブ実装は `android/app/src/main/kotlin/com/easyblur/easy_blur_app/`（`VideoMosaicProcessor.kt` が MediaCodec + OpenGL でモザイクを焼き込み、`MosaicRenderer.kt` / `FrameBlur.kt` / `InputSurface.kt` / `OutputSurface.kt` がその補助）。
+- 顔の自動検出（Android のみ）は `FaceScanner.kt`（ML Kit）が `VideoFrameSampler.kt` で動画を先頭から1回通して読み、`lib/utils/face_track_builder.dart` が結果を人物ごとのレイヤーにまとめる。動画の読み取りは書き出しと共通の `VideoDecoders.kt` を通す（iPhone の Dolby Vision 動画を HEVC として読む処理がある）。
+- レイヤーは一覧の順に描かれ、後のものほど上に来る。どれも元の映像から作るため、粗いモザイクの上に細かいモザイクを重ねると、そこだけ細かく見える。
 - **この2系統は独立した実装**なので、モザイクの見た目やエフェクトの種類（`MosaicType`/`MosaicShape`）を変更する際は、Dart側の `MosaicPainter` とネイティブ側の `MosaicRenderer` の両方を確認・同期する必要がある。
 
 ### 画面構成（`lib/screens/`, `lib/widgets/`）

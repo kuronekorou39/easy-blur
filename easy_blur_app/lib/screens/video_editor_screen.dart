@@ -105,10 +105,22 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   // 再生開始のバッファリング表示
   bool _playLoading = false;
 
-  // シーク完了の判定にバッファリング通知を使えるか。通知が終わらない
-  // 環境を検出したら以後は待たない
-  bool _bufferingSignalUsable = true;
-  static const int _seekSettleTimeoutMs = 5000;
+  /// シークの完了をこれ以上待ったら、プレーヤーが固まったとみなす
+  static const int _seekSettleTimeoutMs = 3000;
+
+  /// 終端の手前に残す余白。最後のコマより後ろへシークすると映像の準備が
+  /// 終わらず、以後のシークも効かなくなる端末がある（Android 17 の Pixel で
+  /// 確認）。再生が終端に着いたときも video_player が自動で終端へシーク
+  /// するため、再生もシークもこの余白の手前で止める
+  static const Duration _endMargin = Duration(milliseconds: 150);
+
+  /// 一時停止の指示を出してから実際に止まるまでの見込み。この分だけ早めに
+  /// 止めないと、終端に着いてしまう
+  static const Duration _pauseLatency = Duration(milliseconds: 100);
+
+  /// 再生とシークの終点
+  Duration get _playableEnd =>
+      _totalDuration > _endMargin ? _totalDuration - _endMargin : Duration.zero;
 
   // --- 再生の計測ログ ---
   // シークや再生開始にかかった時間を logcat（タグ flutter）へ出す。
@@ -196,10 +208,27 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   void _onClockTick(Duration _) {
     if (_seeking || _pendingSeek != null || _scrubbing) return;
     var estimate = _clockEstimate();
+    if (_playing && estimate + _pauseLatency * _playbackSpeed >= _playableEnd) {
+      _stopAtEnd();
+      return;
+    }
     if (estimate > _totalDuration) estimate = _totalDuration;
     if (estimate == _currentTime) return;
     _currentTime = estimate;
     _frameTick.value++;
+  }
+
+  /// 終端まで再生し終えたので止める
+  void _stopAtEnd() {
+    _trace('stop at end');
+    _videoController?.pause();
+    _stopClock();
+    _autoStoppedAtEnd = true;
+    setState(() {
+      _currentTime = _playableEnd;
+      _playing = false;
+      _playLoading = false;
+    });
   }
 
   void _stopClock() {
@@ -238,11 +267,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       if (!await file.exists()) {
         throw Exception('ファイルが見つかりません: ${_project.mediaPath}');
       }
-      final controller = VideoPlayerController.file(file);
-      await controller.initialize();
-      controller.addListener(_traceControllerState);
+      final controller = await _createController();
+      final size = controller.value.size;
       _trace(
-        'init: size=${controller.value.size} '
+        'init: size=${size.width.round()}x${size.height.round()} '
         'duration=${controller.value.duration.inMilliseconds} '
         'file=${await file.length()}B',
       );
@@ -250,14 +278,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       if (!mounted) {
         controller.dispose();
         return;
-      }
-
-      // 前回の編集時に使っていた再生速度・ミュートを復元
-      if (_playbackSpeed != 1.0) {
-        await controller.setPlaybackSpeed(_playbackSpeed);
-      }
-      if (_muted) {
-        await controller.setVolume(0);
       }
 
       // 表示サイズは aspectRatio から逆算（rotationCorrection の挙動が
@@ -291,6 +311,51 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         _loading = false;
         _loadError = e.toString();
       });
+    }
+  }
+
+  /// 動画を読み込んだプレーヤーを用意する。再生速度とミュートの設定も反映する
+  Future<VideoPlayerController> _createController() async {
+    final controller = VideoPlayerController.file(File(_project.mediaPath));
+    try {
+      await controller.initialize();
+      if (_playbackSpeed != 1.0) {
+        await controller.setPlaybackSpeed(_playbackSpeed);
+      }
+      if (_muted) {
+        await controller.setVolume(0);
+      }
+    } catch (_) {
+      controller.dispose();
+      rethrow;
+    }
+    controller.addListener(_traceControllerState);
+    return controller;
+  }
+
+  /// 固まったプレーヤーを新しいものに入れ替え、[target] の位置を表示する
+  Future<void> _replacePlayer(Duration target) async {
+    final old = _videoController;
+    final sw = Stopwatch()..start();
+    VideoPlayerController? controller;
+    try {
+      controller = await _createController();
+      await controller.seekTo(target);
+      final settled = await _waitSeekSettled(controller);
+      if (!mounted) {
+        controller.dispose();
+        return;
+      }
+      setState(() => _videoController = controller);
+      old?.dispose();
+      _trace(
+        'player replaced at ${target.inMilliseconds}: '
+        '${sw.elapsedMilliseconds}ms${settled ? '' : ' (not settled)'}',
+      );
+    } catch (e) {
+      // 作り直せなければ、元のプレーヤーのまま続ける
+      controller?.dispose();
+      _trace('player replace failed: $e');
     }
   }
 
@@ -435,7 +500,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       // 完了を検知できず、長時間固まって見えるため使わない
       final atEnd =
           _totalDuration > Duration.zero &&
-          _currentTime >= _totalDuration - const Duration(milliseconds: 200);
+          _currentTime >= _playableEnd - const Duration(milliseconds: 200);
       setState(() {
         _playing = true;
         _playLoading = true;
@@ -487,7 +552,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     if (ctrl == null) return;
     // UI の時刻表示は即座に更新
     final clamped = Duration(
-      milliseconds: time.inMilliseconds.clamp(0, _totalDuration.inMilliseconds),
+      milliseconds: time.inMilliseconds.clamp(0, _playableEnd.inMilliseconds),
     );
     _stopClock();
     setState(() => _currentTime = clamped);
@@ -509,10 +574,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   Future<void> _drainSeek() async {
     if (_seeking) return; // 既に処理中。終わったら最新値を拾う
     _seeking = true;
-    final ctrl = _videoController;
     try {
       final sw = Stopwatch();
-      while (_pendingSeek != null && ctrl != null) {
+      while (_pendingSeek != null) {
+        // 固まったときに入れ替わるので、毎回取り直す
+        final ctrl = _videoController;
+        if (ctrl == null || !mounted) return;
         final next = _pendingSeek!;
         _pendingSeek = null;
         final before = ctrl.value.position;
@@ -520,18 +587,21 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           ..reset()
           ..start();
         await ctrl.seekTo(next);
+        // 終わる前に次のシークを出すと固まる端末があるため、必ず待つ
         final settled = await _waitSeekSettled(ctrl);
         _trace(
           'seek ${before.inMilliseconds} -> ${next.inMilliseconds}: '
-          '${sw.elapsedMilliseconds}ms'
-          '${settled ? '' : ' (superseded)'}'
-          '${_bufferingSignalUsable ? '' : ' (buffering signal off)'}',
+          '${sw.elapsedMilliseconds}ms${settled ? '' : ' (stuck)'}',
         );
+        if (!mounted) return;
+        if (!settled) {
+          await _replacePlayer(_pendingSeek ?? next);
+          continue;
+        }
         // シークの重さはキーフレーム間隔に依存するため、
         // 2秒以上離れた位置へのシークだけをサンプルとして採用する
-        //（次のシークに割り込まれた分は所要時間が分からないので除く）
         final distMs = (next - before).inMilliseconds.abs();
-        if (settled && distMs >= 2000) {
+        if (distMs >= 2000) {
           _maxSeekCostMs = math.max(_maxSeekCostMs, sw.elapsedMilliseconds);
         }
       }
@@ -541,21 +611,15 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }
   }
 
-  /// シーク後、目的のフレームが出るまで待つ。途中で次のシークが
-  /// 入ったら待つのをやめて false を返す。
+  /// シーク後、目的のフレームが出るまで待つ。固まって終わらなければ false。
   /// Android の seekTo は指示を出した時点で返るため、完了は
   /// バッファリング状態の通知で判断する
   Future<bool> _waitSeekSettled(VideoPlayerController ctrl) async {
-    if (!_bufferingSignalUsable) return true;
     // バッファリング開始の通知が届くまでの猶予
     await Future<void>.delayed(const Duration(milliseconds: 50));
     final sw = Stopwatch()..start();
     while (mounted && ctrl.value.isBuffering) {
-      if (_pendingSeek != null) return false;
-      if (sw.elapsedMilliseconds > _seekSettleTimeoutMs) {
-        _bufferingSignalUsable = false;
-        return true;
-      }
+      if (sw.elapsedMilliseconds > _seekSettleTimeoutMs) return false;
       await Future<void>.delayed(const Duration(milliseconds: 16));
     }
     return true;
@@ -581,7 +645,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     if (_autoStoppedAtEnd) {
       _autoStoppedAtEnd = false;
       final target = _scrubSkippedTarget ?? _pendingSeek ?? _currentTime;
-      if (target < _totalDuration - const Duration(milliseconds: 500)) {
+      if (target < _playableEnd - const Duration(milliseconds: 500)) {
         _resumeAfterScrub = true;
       }
     }
@@ -742,7 +806,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       final layers = FaceTrackBuilder.build(
         samples: samples,
         videoSize: _videoSize,
-        interval: FaceScanner.defaultInterval,
         videoDuration: _totalDuration,
       );
       if (layers.isEmpty) {

@@ -6,6 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _videoSize = Size(1920, 1080);
 const _interval = Duration(milliseconds: 200);
+
+/// 同じ軌跡として繋がる、連続した検出抜けの数の上限
+final _maxMissed =
+    FaceTrackBuilder.maxGap.inMicroseconds ~/ _interval.inMicroseconds - 1;
 const _videoDuration = Duration(seconds: 10);
 
 Rect _face(double cx, double cy, {double w = 100, double h = 120}) =>
@@ -22,7 +26,6 @@ List<MosaicLayer> _build(
     FaceTrackBuilder.build(
       samples: samples,
       videoSize: videoSize,
-      interval: _interval,
       videoDuration: videoDuration,
     );
 
@@ -102,7 +105,7 @@ void main() {
 
     test('途中で数サンプル検出が抜けても同じ軌跡として繋ぐ', () {
       final missed = {4, 5, 6};
-      expect(missed.length, FaceTrackBuilder.maxMissedSamples);
+      expect(missed.length, _maxMissed);
       final layers = _build([
         for (int i = 0; i < 12; i++)
           _sample(i, [if (!missed.contains(i)) _face(400.0 + i * 10, 500)]),
@@ -119,7 +122,7 @@ void main() {
     test('許容数を超えて検出が抜けたら別の軌跡にする', () {
       final layers = _build([
         for (int i = 0; i < 4; i++) _sample(i, [_face(400, 500)]),
-        for (int i = 4; i < 4 + FaceTrackBuilder.maxMissedSamples + 1; i++)
+        for (int i = 4; i < 4 + _maxMissed + 1; i++)
           _sample(i, []),
         for (int i = 8; i < 12; i++) _sample(i, [_face(400, 500)]),
       ]);
@@ -188,20 +191,30 @@ void main() {
           StylePoint.defaultIntensity);
     });
 
-    test('サイズは動画サイズを超えない', () {
+    test('サンプルの間に顔の幅より大きく動いても繋ぐ', () {
+      final layers = _build([
+        for (int i = 0; i < 5; i++) _sample(i, [_face(300.0 + i * 180, 500)]),
+      ]);
+
+      expect(layers, hasLength(1));
+      expect(layers.single.positionAt(_interval * 4), const Offset(1020, 500));
+    });
+
+    test('サイズは動画サイズに対する上限を超えない', () {
       const small = Size(320, 240);
       final layers = _build(
         [
           for (int i = 0; i < 4; i++)
-            _sample(i, [_face(160, 120, w: 300, h: 230)]),
+            _sample(i, [_face(160, 120, w: 400, h: 300)]),
         ],
         videoSize: small,
       );
 
-      expect(layers.single.styleKeyframes.single.size, small);
+      expect(layers.single.styleKeyframes.single.size,
+          small * FaceTrackBuilder.maxSizeRatio);
     });
 
-    test('時間範囲は最初と最後の検出にサンプリング間隔を足した範囲', () {
+    test('時間範囲は最初と最後の検出に余白の時間を足した範囲', () {
       final layers = _build([
         for (int i = 0; i < 20; i++)
           _sample(i, [if (i >= 5 && i <= 10) _face(500, 500)]),
@@ -236,6 +249,24 @@ void main() {
       expect(layers, hasLength(2));
       expect(layers[0].positionAt(Duration.zero), const Offset(300, 300));
       expect(layers[1].positionAt(Duration.zero), const Offset(1500, 700));
+    });
+
+    test('同時に映る顔は、粗いモザイクほど後ろ（上）に並ぶ', () {
+      final layers = _build([
+        for (int i = 0; i < 20; i++)
+          _sample(i, [
+            if (i < 8) _face(500, 500, w: 600, h: 600),
+            if (i >= 4 && i < 12) _face(1500, 300, w: 200, h: 200),
+            // 大きい顔が消えてから現れる
+            if (i >= 14) _face(300, 900),
+          ]),
+      ]);
+
+      expect(layers.map((l) => l.positionAt(l.startTime)), const [
+        Offset(1500, 300),
+        Offset(500, 500),
+        Offset(300, 900),
+      ]);
     });
 
     test('時刻順でないサンプルも時刻順に処理する', () {

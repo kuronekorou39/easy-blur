@@ -387,6 +387,9 @@ class _HomeScreenState extends State<HomeScreen>
             itemBuilder: (ctx, i) {
               final p = _projects[i];
               return _ProjectCard(
+                // 並びが変わっても、別のプロジェクトのサムネイルを
+                // 引き継がないようにする
+                key: ValueKey(p.id),
                 project: p,
                 onTap: () => _openEditor(p),
                 onDelete: () => _deleteProject(p),
@@ -482,6 +485,7 @@ class _ProjectCard extends StatelessWidget {
   final VoidCallback onDelete;
 
   const _ProjectCard({
+    super.key,
     required this.project,
     required this.onTap,
     required this.onDelete,
