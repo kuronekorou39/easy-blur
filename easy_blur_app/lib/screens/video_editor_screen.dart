@@ -1307,23 +1307,13 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     setState(() => _showingPreview = false);
   }
 
-  // --- 動画保存（ネイティブ Kotlin + MediaCodec でモザイクを焼き込み）---
+  // --- 動画保存（モザイクの焼き込みはネイティブ側。VideoExporter を参照）---
 
   Future<void> _saveVideo() async {
     if (_videoController == null || _saving) return;
     // 書き出しと顔検出はどちらも動画を読み続けるので同時には動かさない
     if (_faceScan.value != null) {
       _showToast('顔の検出が終わってから保存できます');
-      return;
-    }
-
-    // 焼き込みは Android のネイティブ実装しかない
-    if (defaultTargetPlatform != TargetPlatform.android) {
-      _showSnack(
-        icon: Icons.info_outline_rounded,
-        message: '動画の保存は Android 版のみ対応しています',
-        color: AppTheme.warning,
-      );
       return;
     }
 
@@ -1355,7 +1345,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       if (!hasAccess) {
         final granted = await Gal.requestAccess(toAlbum: true);
         if (!granted) {
-          throw Exception('ギャラリーへのアクセスが許可されていません');
+          throw const VideoExportException('写真へのアクセスが許可されていません');
         }
       }
       await Gal.putVideo(outPath, album: 'Easy Blur');
@@ -1430,7 +1420,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       const SizedBox(height: 2),
                       Text(
                         detail,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: AppTheme.textCaption,
                       ),
@@ -1846,7 +1836,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                'モザイクを焼き込んだ動画を\n生成しています',
+                                // iOS は裏に回ると書き出しを続けられない
+                                defaultTargetPlatform == TargetPlatform.iOS
+                                    ? '終わるまで、ほかのアプリに\n切り替えないでください'
+                                    : 'モザイクを焼き込んだ動画を\n生成しています',
                                 style: AppTheme.textCaption,
                               ),
                             ],

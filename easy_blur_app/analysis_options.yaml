@@ -16,6 +16,8 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    # CI で integration_test を足してから動かすため、ここでは解決できない
+    - tool/ios_video_check/**
 include: package:flutter_lints/flutter.yaml
 
 linter:

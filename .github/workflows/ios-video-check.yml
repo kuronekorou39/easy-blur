@@ -1,0 +1,116 @@
+name: iOS video check
+
+# iOS の動画の書き出し（Swift）を Mac 上で実際に動かして確かめる。
+# 手元に Mac が無くても確認できるようにするためのもので、リリースには関係しない
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'easy_blur_app/ios/Runner/*.swift'
+      - 'easy_blur_app/tool/ios_video_check/**'
+      - '.github/workflows/ios-video-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SAMPLES: ${{ github.workspace }}/samples
+
+jobs:
+  # 変則的な動画をいくつも通し、コマ数・時刻・音声・色・モザイクの位置を比べる
+  convert:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: easy_blur_app/tool/ios_video_check
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          brew install --quiet ffmpeg
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet numpy
+      - name: Make samples
+        run: python3 samples.py "$SAMPLES"
+      - name: Build
+        run: |
+          cd ../../ios/Runner
+          swiftc -O -o "$RUNNER_TEMP/check" \
+            MosaicLayerParams.swift MosaicRenderer.swift VideoMosaicProcessor.swift \
+            ../../tool/ios_video_check/main.swift
+      - name: Convert
+        run: '"$RUNNER_TEMP/check" "$SAMPLES"'
+      - name: Verify
+        run: '"$RUNNER_TEMP/venv/bin/python" verify.py "$SAMPLES"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: converted
+          path: ${{ env.SAMPLES }}
+
+  # 本物のアプリをシミュレーターで動かし、保存ボタンから写真アプリまでを通す
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: easy_blur_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.6'
+          channel: stable
+      - name: Boot simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          names = [d for k in sorted(devices) if 'iOS' in k for d in devices[k] if d['name'].startswith('iPhone')]
+          print(names[-1]['udid'])")
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE"
+      - name: Install tools
+        run: |
+          brew install --quiet ffmpeg
+          flutter pub add dev:integration_test:'{"sdk":"flutter"}'
+          mkdir -p integration_test
+          cp tool/ios_video_check/app_test.dart integration_test/
+      - name: Make samples
+        run: |
+          python3 tool/ios_video_check/samples.py "$SAMPLES"
+          ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=60 \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$SAMPLES/long.mp4"
+      - name: Build for simulator
+        run: flutter build ios --simulator --debug
+      - name: Allow photo access
+        run: |
+          xcrun simctl bootstatus "$DEVICE"
+          xcrun simctl install "$DEVICE" build/ios/iphonesimulator/Runner.app
+          xcrun simctl privacy "$DEVICE" grant photos com.easyblur.easyBlurApp
+          xcrun simctl privacy "$DEVICE" grant photos-add com.easyblur.easyBlurApp
+      - name: Run app
+        run: |
+          (
+            while [ ! -f "$SAMPLES/switch_now" ]; do sleep 0.2; done
+            sleep 1
+            xcrun simctl launch "$DEVICE" com.apple.Preferences
+            sleep 5
+            xcrun simctl launch "$DEVICE" com.easyblur.easyBlurApp
+          ) &
+          flutter test integration_test/app_test.dart -d "$DEVICE" --dart-define=SAMPLES="$SAMPLES"
+      - name: Collect results
+        if: always()
+        run: |
+          mkdir -p saved
+          xcrun simctl io "$DEVICE" screenshot saved/screen.png || true
+          find ~/Library/Developer/CoreSimulator/Devices/"$DEVICE"/data/Media/DCIM \
+            -iname '*.mp4' -exec cp {} saved/ \; || true
+          ls -l saved
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: saved
+          path: easy_blur_app/saved

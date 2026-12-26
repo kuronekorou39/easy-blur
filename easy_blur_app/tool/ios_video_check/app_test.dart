@@ -1,0 +1,97 @@
+// iOS シミュレーターで本物のアプリを動かし、保存ボタンから写真アプリへの保存までと、
+// 途中で別のアプリに切り替えたときの動きを確かめる。
+// CI（.github/workflows/ios-video-check.yml）が integration_test/ に写して実行する
+import 'dart:io';
+
+import 'package:easy_blur_app/models/models.dart';
+import 'package:easy_blur_app/screens/video_editor_screen.dart';
+import 'package:easy_blur_app/utils/theme.dart';
+import 'package:easy_blur_app/utils/video_exporter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+/// 見本の動画があるフォルダ（シミュレーターからは Mac のファイルが見える）
+const samples = String.fromEnvironment('SAMPLES');
+
+EditorProject project(String file, Size size) => EditorProject(
+      mediaPath: '$samples/$file',
+      mediaType: MediaType.video,
+      layers: [
+        for (final (i, type) in MosaicType.values.indexed)
+          MosaicLayer(
+            id: 'layer$i',
+            name: 'モザイク$i',
+            type: type,
+            shape: MosaicShape.values[i % MosaicShape.values.length],
+            pathKeyframes: [
+              PathPoint(
+                time: Duration.zero,
+                position: Offset(size.width * (0.15 + i * 0.17), size.height / 2),
+              ),
+            ],
+            styleKeyframes: [
+              StylePoint(
+                time: Duration.zero,
+                size: Size(size.width * 0.15, size.height * 0.4),
+              ),
+            ],
+          ),
+      ],
+    );
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('保存ボタンから写真アプリに保存できる', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.darkTheme,
+      home: VideoEditorScreen(project: project('base.mp4', const Size(640, 360))),
+    ));
+    await _pumpUntil(tester, () => find.byTooltip('保存').evaluate().isNotEmpty);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.tap(find.byTooltip('保存'));
+    await _pumpUntil(
+      tester,
+      () =>
+          find.text('動画を保存しました').evaluate().isNotEmpty ||
+          find.text('保存に失敗しました').evaluate().isNotEmpty,
+    );
+    final shown = [
+      for (final e in find.byType(Text).evaluate()) (e.widget as Text).data,
+    ];
+    expect(find.text('動画を保存しました'), findsOneWidget, reason: '$shown');
+  });
+
+  testWidgets('途中で別のアプリに切り替えると、理由を伝えて止まる', (tester) async {
+    // 印のファイルを見つけた CI 側のスクリプトが、設定アプリを前面に出す
+    final marker = File('$samples/switch_now');
+    Object? error;
+    var last = 0.0;
+    await tester.runAsync(() async {
+      try {
+        await VideoExporter.export(
+          project: project('long.mp4', const Size(1920, 1080)),
+          videoSize: const Size(1920, 1080),
+          rotationDegrees: 0,
+          onProgress: (p) {
+            last = p;
+            if (!marker.existsSync()) marker.writeAsStringSync('');
+          },
+        );
+      } catch (e) {
+        error = e;
+      }
+    });
+    debugPrint('中断時の進み具合 $last、理由: $error');
+    expect('$error', 'アプリを切り替えたため中断しました');
+  });
+}
+
+Future<void> _pumpUntil(WidgetTester tester, bool Function() done) async {
+  final limit = DateTime.now().add(const Duration(minutes: 2));
+  while (!done()) {
+    if (DateTime.now().isAfter(limit)) fail('時間内に終わりませんでした');
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}

@@ -2,13 +2,24 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../models/models.dart';
 import 'video_processor_channel.dart';
 
-/// Android ネイティブ (Kotlin + MediaCodec + OpenGL) でモザイクを焼き込んだ動画を出力
+/// 動画の書き出しに失敗した理由。[toString] は画面にそのまま出せる文にする
+class VideoExportException implements Exception {
+  final String message;
+  const VideoExportException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// モザイクを焼き込んだ動画をネイティブ側で出力する。
+/// Android は Kotlin + MediaCodec + OpenGL、iOS は Swift + AVFoundation + Metal
 class VideoExporter {
   static const _channel = VideoProcessorChannel.channel;
 
@@ -34,7 +45,7 @@ class VideoExporter {
   }) async {
     _registerListener();
     if (!project.isVideo) {
-      throw Exception('動画ではありません');
+      throw const VideoExportException('動画ではありません');
     }
 
     final tempDir = await getTemporaryDirectory();
@@ -62,9 +73,12 @@ class VideoExporter {
         'rotationDegrees': rotationDegrees,
       });
       if (result == null || !await File(result).exists()) {
-        throw Exception('出力ファイルが生成されませんでした');
+        throw const VideoExportException('出力ファイルが生成されませんでした');
       }
       return result;
+    } on PlatformException catch (e) {
+      debugPrint('動画の書き出しに失敗: $e');
+      throw VideoExportException(e.message ?? '原因を特定できませんでした');
     } finally {
       await sub?.cancel();
     }
