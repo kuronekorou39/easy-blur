@@ -93,11 +93,11 @@ function startShell() {
   document.body.className = 'shell';
   document.body.append(document.getElementById('shell').content);
   const $ = id => document.getElementById(id);
-  // [名前, 幅, 高さ, 上の余白, 下の余白, 種類]
+  // [名前, 幅, 高さ, 上の余白, 下の余白, 種類, 横にしたときの余白（左・上・右・下）]
   const devices = [
-    ['iPhone SE', 375, 667, 20, 0, 'ios'],
-    ['iPhone 12', 390, 844, 47, 34, 'ios'],
-    ['Pixel 9a', 412, 923, 48, 24, 'android'],
+    ['iPhone SE', 375, 667, 20, 0, 'ios', [0, 0, 0, 0]],
+    ['iPhone 12', 390, 844, 47, 34, 'ios', [47, 0, 47, 21]],
+    ['Pixel 9a', 412, 923, 48, 24, 'android', [48, 0, 0, 24]],
     ['iPad mini', 744, 1133, 24, 20, 'ios'],
     ['iPad 11 インチ', 834, 1194, 24, 20, 'ios'],
     ['iPad 13 インチ', 1024, 1366, 24, 20, 'ios'],
@@ -113,7 +113,11 @@ function startShell() {
   const state = { device: +(query.get('device') ?? 4), w: 0, h: 0, screen: query.get('screen') ?? '', platform: '' };
   const frame = $('frame'), iframe = frame.firstElementChild;
   const send = message => iframe.contentWindow.postMessage(JSON.stringify(message), '*');
-  const insets = () => { const [, , , top, bottom] = devices[state.device]; send({ type: 'insets', top, bottom }); };
+  const insets = () => {
+    const [, , , top, bottom, , turned] = devices[state.device];
+    const [l, t, r, b] = turned && state.w > state.h ? turned : [0, top, 0, bottom];
+    send({ type: 'insets', left: l, top: t, right: r, bottom: b });
+  };
 
   function layout() {
     const stage = frame.parentElement.getBoundingClientRect();
@@ -131,7 +135,9 @@ function startShell() {
   }
   function pickDevice(i) {
     state.device = i;
+    const turned = state.w > state.h && devices[i][6];
     [, state.w, state.h] = devices[i];
+    if (turned) [state.w, state.h] = [state.h, state.w];
     layout(); mark();
     const platform = devices[i][5];
     if (platform !== state.platform) {
@@ -152,7 +158,7 @@ function startShell() {
   const clamp = (v, min, max) => Math.min(max, Math.max(min, +v || min));
   $('w').onchange = () => { state.w = clamp($('w').value, 280, 2000); layout(); };
   $('h').onchange = () => { state.h = clamp($('h').value, 400, 2000); layout(); };
-  $('rotate').onclick = () => { [state.w, state.h] = [state.h, state.w]; layout(); };
+  $('rotate').onclick = () => { [state.w, state.h] = [state.h, state.w]; layout(); insets(); };
   addEventListener('resize', layout);
   addEventListener('message', e => {
     if (e.source !== iframe.contentWindow || e.data !== 'ready') return;

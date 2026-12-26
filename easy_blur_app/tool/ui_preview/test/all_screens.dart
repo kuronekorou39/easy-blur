@@ -38,8 +38,6 @@ void testDevices(Map<String, Size> devices) {
 
   for (final MapEntry(key: name, value: size) in devices.entries) {
     for (final (turn, s) in [('縦', size), ('横', size.flipped)]) {
-      // スマートフォンは縦に固定している
-      if (turn == '横' && size.shortestSide < 500) continue;
       testWidgets('$name $turn', (tester) async {
         await tester.runAsync(createSamples);
         await resize(tester, s);
@@ -61,6 +59,11 @@ void testDevices(Map<String, Size> devices) {
           // パネルを開き、レイヤーを選んで詳細まで出す
           final tab = find.byType(LayerSidePanelTab);
           if (tab.evaluate().isNotEmpty) await tester.tap(tab);
+          final layers = find.byTooltip('レイヤー');
+          if (layers.evaluate().isNotEmpty &&
+              find.byType(LayerSidePanel).evaluate().isEmpty) {
+            await tester.tap(layers);
+          }
           final sheet = find.text('開く');
           if (sheet.evaluate().isNotEmpty) await tester.tap(sheet);
           await settle(tester);

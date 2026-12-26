@@ -73,7 +73,7 @@ python tool/ui_preview/build.py     # 画面をブラウザーで確認する HT
 - `VideoEditorScreen`（約1800行）と `LayerPanel`（約1900行、`lib/widgets/`）が最も規模が大きく、レイヤー管理・動きの記録・シークバー・再生制御などの中心的なロジックを持つ。
 - 画面の大きさに応じた配置は `lib/utils/editor_layout.dart` で決める。幅700・高さ500以上ならタブレット用、それ未満はスマートフォン用。端末の種類では判断しないので、iPad の画面分割で狭いときはスマートフォン用になる。
 - **レイヤーパネルのために動画・画像を小さくしない**。最大に映したとき下に十分な空きがあれば、そこに収まる高さで置く（`EditorBottomSheet`。スマートフォンでは開閉、タブレットでは開いたまま）。空きが無ければ、動画・画像に重ねて左右どちらかから開閉する（`LayerSidePanelArea`）。左右の選択は `EditorSettings`（`settings.json`）に覚える。
-- 画面の向きは `main.dart` の `_OrientationPolicy` が決める（短辺600未満の画面は縦に固定、それ以上は回転に任せる）。
+- 画面の向きは固定せず、端末の回転に任せる。スマートフォンを横にしたとき（幅560以上・高さ500未満）は専用の配置にする（計算は `lib/utils/landscape_layout.dart`、組み立ては `lib/widgets/landscape_editor.dart`）。ボタンを端の列に、再生の操作を下の1段にまとめ、残りを映像に使う。Android ではその間だけ画面上端の帯を隠す（`main.dart` の `_StatusBarPolicy`）。
 - 編集UI部品（`CompactPlaybackBar`、`MosaicOverlay`、`PathOverlay` など）は `lib/widgets/` に配置し、画像/動画両編集画面から共有される。
 
 ## 守るべきルール

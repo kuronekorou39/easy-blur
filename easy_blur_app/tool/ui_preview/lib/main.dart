@@ -62,7 +62,9 @@ void _onCommand(Map<String, dynamic> command) {
   switch (command['type']) {
     case 'insets':
       _insets.value = EdgeInsets.only(
+        left: (command['left'] as num).toDouble(),
         top: (command['top'] as num).toDouble(),
+        right: (command['right'] as num).toDouble(),
         bottom: (command['bottom'] as num).toDouble(),
       );
     case 'open':

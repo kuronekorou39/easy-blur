@@ -44,8 +44,12 @@ void setUpPreview() {
 Future<void> resize(WidgetTester tester, Size size) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
-  tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
-  tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 20);
+  // スマートフォンを横にすると、カメラの切り欠きが左右のどちらかに来る
+  final padding = size.height < 500
+      ? const FakeViewPadding(left: 47, right: 47, bottom: 21)
+      : const FakeViewPadding(top: 24, bottom: 20);
+  tester.view.padding = padding;
+  tester.view.viewPadding = padding;
   addTearDown(tester.view.reset);
 }
 

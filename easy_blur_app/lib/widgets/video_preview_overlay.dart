@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import '../models/models.dart';
+import '../utils/landscape_layout.dart';
 import '../utils/theme.dart';
 import 'compact_playback_bar.dart';
 import 'mosaic_effect_layer.dart';
@@ -48,31 +49,48 @@ class VideoPreviewOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final padding = MediaQuery.of(context).padding;
+    final landscape = LandscapeLayout.applies(MediaQuery.sizeOf(context));
+    final playbackBar = CompactPlaybackBar(
+      isPlaying: isPlaying,
+      isLoading: isLoading,
+      currentTime: currentTime,
+      totalDuration: totalDuration,
+      onTogglePlay: onTogglePlay,
+      onSeek: onSeek,
+      playbackSpeed: playbackSpeed,
+      onSpeedChanged: onSpeedChanged,
+      isMuted: isMuted,
+      onToggleMute: onToggleMute,
+      onScrubStart: onScrubStart,
+      onScrubEnd: onScrubEnd,
+      singleRow: landscape,
+    );
     return Positioned.fill(
       child: Container(
         color: Colors.black.withValues(alpha: 0.96),
-        child: Column(
-          children: [
-            SizedBox(height: padding.top),
-            _buildHeader(),
-            Expanded(child: _buildVideoArea()),
-            CompactPlaybackBar(
-              isPlaying: isPlaying,
-              isLoading: isLoading,
-              currentTime: currentTime,
-              totalDuration: totalDuration,
-              onTogglePlay: onTogglePlay,
-              onSeek: onSeek,
-              playbackSpeed: playbackSpeed,
-              onSpeedChanged: onSpeedChanged,
-              isMuted: isMuted,
-              onToggleMute: onToggleMute,
-              onScrubStart: onScrubStart,
-              onScrubEnd: onScrubEnd,
-            ),
-            SizedBox(height: padding.bottom),
-          ],
-        ),
+        padding: padding,
+        // 高さが足りないときは、見出しを映像に重ねる
+        child: landscape
+            ? Column(
+                children: [
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: _buildVideoArea()),
+                        _buildHeader(),
+                      ],
+                    ),
+                  ),
+                  playbackBar,
+                ],
+              )
+            : Column(
+                children: [
+                  _buildHeader(),
+                  Expanded(child: _buildVideoArea()),
+                  playbackBar,
+                ],
+              ),
       ),
     );
   }

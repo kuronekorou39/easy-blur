@@ -11,6 +11,7 @@ import '../utils/editor_layout.dart';
 import '../utils/editor_settings.dart';
 import '../utils/face_scanner.dart';
 import '../utils/face_track_builder.dart';
+import '../utils/landscape_layout.dart';
 import '../utils/project_history.dart';
 import '../utils/project_storage.dart';
 import '../utils/theme.dart';
@@ -19,6 +20,7 @@ import '../widgets/compact_playback_bar.dart';
 import '../widgets/editor_bottom_sheet.dart';
 import '../widgets/face_scan_card.dart';
 import '../widgets/floating_action_button_row.dart';
+import '../widgets/landscape_editor.dart';
 import '../widgets/layer_panel.dart';
 import '../widgets/layer_side_panel.dart';
 import '../widgets/mosaic_effect_layer.dart';
@@ -163,8 +165,22 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   /// 映像を隠さないときだけ開いておく
   bool? _sidePanelOpen;
 
+  /// スマートフォンを横にしたときの配置。それ以外は null
+  LandscapeLayout? get _landscape {
+    final screen = MediaQuery.sizeOf(context);
+    if (!LandscapeLayout.applies(screen)) return null;
+    return LandscapeLayout(
+      screen: screen,
+      padding: MediaQuery.paddingOf(context),
+      media: _videoSize,
+      barHeight: CompactPlaybackBar.singleRowHeight,
+      onRight: EditorSettings.panelOnRight.value,
+    );
+  }
+
   bool get _isSidePanelOpen =>
       _sidePanelOpen ??
+      _landscape?.panelFitsBeside ??
       EditorLayout.sidePanelFitsBeside(
         screen: MediaQuery.sizeOf(context),
         media: _videoSize,
@@ -694,9 +710,13 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   // --- レイヤー管理 ---
 
-  void _addLayer() {
-    final position =
-        _panelPlacement == PanelPlacement.overlay && _isSidePanelOpen
+  /// 新しいレイヤーを置く位置。パネルに隠れていない部分の中央
+  Offset _newLayerPosition() {
+    final landscape = _landscape;
+    if (landscape != null) {
+      return landscape.uncoveredCenter(panelOpen: _isSidePanelOpen);
+    }
+    return _panelPlacement == PanelPlacement.overlay && _isSidePanelOpen
         ? EditorLayout.uncoveredCenter(
             screen: MediaQuery.sizeOf(context),
             media: _videoSize,
@@ -704,6 +724,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             panelOnRight: EditorSettings.panelOnRight.value,
           )
         : _videoSize.center(Offset.zero);
+  }
+
+  void _addLayer() {
+    final position = _newLayerPosition();
     setState(() {
       final layer = _project.addLayer();
       // 時間範囲：デフォルトは動画全体。
@@ -1456,7 +1480,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _handleBack();
+        if (didPop) return;
+        // 出力プレビュー中は、プレビューだけを閉じる
+        _showingPreview ? _closePreview() : _handleBack();
       },
       child: Scaffold(
         backgroundColor: AppTheme.bgPrimary,
@@ -1464,7 +1490,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             ? const _LoadingView()
             : _loadError != null
             ? _ErrorView(error: _loadError!, onBack: _handleBack)
-            : _buildEditor(),
+            : ValueListenableBuilder(
+                valueListenable: EditorSettings.panelOnRight,
+                builder: (context, _, _) => _buildEditor(),
+              ),
       ),
     );
   }
@@ -1474,6 +1503,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final topMargin = topInset + _topBarHeight;
     final placement = _panelPlacement;
     final useSidePanel = placement == PanelPlacement.overlay;
+    final landscape = _landscape;
 
     // 選択中レイヤーの表示範囲・キーフレームをシークバーに重ねて、
     // シートを開かなくても時間方向の配置を俯瞰できるようにする
@@ -1503,8 +1533,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       motionEnd: selectedLayer != null && selectedLayer.hasMotion
           ? selectedLayer.pathKeyframes.last.time
           : null,
+      singleRow: landscape != null,
       // 下にシートが無いときは再生バーが画面の下端になる
-      bottomInset: useSidePanel ? MediaQuery.of(context).padding.bottom : 0,
+      bottomInset: landscape != null || useSidePanel
+          ? MediaQuery.of(context).padding.bottom
+          : 0,
     );
 
     final layerPanel = LayerPanel(
@@ -1536,7 +1569,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       onShowPathChanged: (v) => setState(() => _showPath = v),
     );
     final onDetectFaces = FaceScanner.isSupported ? _detectFaces : null;
-    final Widget? bottomSheet = useSidePanel
+    final Widget? bottomSheet = landscape != null || useSidePanel
         ? null
         : EditorBottomSheet(
             layerCount: _project.layers.length,
@@ -1569,45 +1602,69 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             ),
     );
 
+    void setPanelOpen(bool open) => setState(() => _sidePanelOpen = open);
+    final buttons = FloatingActionButtonRow(
+      onBack: _handleBack,
+      onSave: _saveVideo,
+      isSaving: _saving,
+      onUndo: _undo,
+      onRedo: _redo,
+      canUndo: _history.canUndo,
+      canRedo: _history.canRedo,
+      onPreview: _showPreview,
+      vertical: landscape != null,
+      onToggleLayers: () => setPanelOpen(!_isSidePanelOpen),
+      layerCount: _project.layers.length,
+    );
+    final noticeArea = landscape?.canvasRect(panelOpen: _isSidePanelOpen);
+
     return Stack(
       children: [
-        Column(
-          children: [
-            SizedBox(height: topMargin),
-            Expanded(
-              child: LayerSidePanelArea(
-                canvas: _buildCanvas(),
-                enabled: useSidePanel,
-                isOpen: _isSidePanelOpen,
-                onOpenChanged: (open) => setState(() => _sidePanelOpen = open),
-                layerCount: _project.layers.length,
-                onDetectFaces: onDetectFaces,
-                // 経過の表示でも動画を縮めないよう、重ねて出す
-                footer: faceScanCard,
-                panel: layerPanel,
-              ),
+        if (landscape != null)
+          Positioned.fill(
+            child: LandscapeEditor(
+              layout: landscape,
+              canvas: _buildCanvas(),
+              rail: buttons,
+              playbackBar: playbackBar,
+              isPanelOpen: _isSidePanelOpen,
+              onPanelOpenChanged: setPanelOpen,
+              layerCount: _project.layers.length,
+              onDetectFaces: onDetectFaces,
+              footer: faceScanCard,
+              panel: layerPanel,
             ),
-            playbackBar,
-            ?bottomSheet,
-          ],
-        ),
-        // FAB
-        FloatingActionButtonRow(
-          onBack: _handleBack,
-          onSave: _saveVideo,
-          isSaving: _saving,
-          onUndo: _undo,
-          onRedo: _redo,
-          canUndo: _history.canUndo,
-          canRedo: _history.canRedo,
-          onPreview: _showPreview,
-          isPreviewLoading: false,
-        ),
+          )
+        else ...[
+          Column(
+            children: [
+              SizedBox(height: topMargin),
+              Expanded(
+                child: LayerSidePanelArea(
+                  canvas: _buildCanvas(),
+                  enabled: useSidePanel,
+                  isOpen: _isSidePanelOpen,
+                  onOpenChanged: setPanelOpen,
+                  layerCount: _project.layers.length,
+                  onDetectFaces: onDetectFaces,
+                  // 経過の表示でも動画を縮めないよう、重ねて出す
+                  footer: faceScanCard,
+                  panel: layerPanel,
+                ),
+              ),
+              playbackBar,
+              ?bottomSheet,
+            ],
+          ),
+          buttons,
+        ],
         // 操作中インジケータ・一時通知（上部のボタンの下）
         Positioned(
-          top: topMargin + 8,
-          left: 0,
-          right: 0,
+          top: (noticeArea?.top ?? topMargin) + 8,
+          left: noticeArea?.left ?? 0,
+          right: noticeArea == null
+              ? 0
+              : MediaQuery.sizeOf(context).width - noticeArea.right,
           child: IgnorePointer(
             child: Column(
               children: [

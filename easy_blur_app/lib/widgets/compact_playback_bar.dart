@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../utils/theme.dart';
 
-/// 動画再生コントロール（2段構成）
+/// 動画再生コントロール（2段構成。[singleRow] なら1段）
 ///
 /// 上段: 時刻 + プログレスバー + 総時間 + ズーム
 ///   - ズーム（×1/×2/×5/×10）中は再生位置周辺の時間窓のみを
@@ -45,6 +45,13 @@ class CompactPlaybackBar extends StatefulWidget {
   /// シークバーを拡大していないときの高さ（[bottomInset] を除く）
   static const double baseHeight = 112.5;
 
+  /// 全部を1段に並べるか（スマートフォンを横にしたとき）。
+  /// シークバーを拡大しても高さは変わらない
+  final bool singleRow;
+
+  /// 1段のときの高さ（[bottomInset] を除く）
+  static const double singleRowHeight = 52;
+
   const CompactPlaybackBar({
     super.key,
     required this.isPlaying,
@@ -64,6 +71,7 @@ class CompactPlaybackBar extends StatefulWidget {
     this.motionStart,
     this.motionEnd,
     this.bottomInset = 0,
+    this.singleRow = false,
   });
 
   @override
@@ -243,6 +251,220 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
     final settingsActive =
         widget.playbackSpeed != 1.0 || _zoom > 1.0 || widget.isMuted;
 
+    final seekBar = SizedBox(
+      height: 36,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          SliderTheme(
+            data: SliderThemeData(
+              activeTrackColor: AppTheme.accent,
+              inactiveTrackColor: AppTheme.bgHover,
+              thumbColor: AppTheme.accent,
+              thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 8),
+              trackHeight: 4,
+              overlayShape: const RoundSliderOverlayShape(
+                  overlayRadius: _trackInset),
+              overlayColor:
+                  AppTheme.accent.withValues(alpha: 0.15),
+            ),
+            child: Slider(
+              value: progress,
+              onChangeStart: (_) {
+                widget.onScrubStart?.call();
+              },
+              onChanged: (v) {
+                widget.onSeek(Duration(
+                    milliseconds:
+                        (winStartMs + v * winLenMs).round()));
+              },
+              onChangeEnd: (_) {
+                widget.onScrubEnd?.call();
+              },
+            ),
+          ),
+          // 選択中レイヤーの俯瞰（表示範囲の帯 + 動きの区間）を
+          // トラックの上の余白に重ねる。タッチはスライダーに透過
+          if (widget.layerStart != null)
+            Positioned(
+              // トラックが内側に寄るのに合わせる
+              left: _trackInset,
+              right: _trackInset,
+              top: 4,
+              height: 10,
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _LayerStripPainter(
+                    winStartMs: winStartMs,
+                    winLenMs: winLenMs,
+                    layerStartMs: widget.layerStart
+                            ?.inMilliseconds
+                            .toDouble() ??
+                        0,
+                    layerEndMs: widget.layerEnd
+                            ?.inMilliseconds
+                            .toDouble() ??
+                        totalMs,
+                    motionStartMs: widget.motionStart
+                        ?.inMilliseconds
+                        .toDouble(),
+                    motionEndMs: widget.motionEnd
+                        ?.inMilliseconds
+                        .toDouble(),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    final Widget? overviewBar = _zoom > 1.0 && totalMs > 0
+        ? Container(
+            height: 12,
+            padding:
+                const EdgeInsets.symmetric(horizontal: _trackInset),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final w = constraints.maxWidth;
+                final winLeft = (winStartMs / totalMs * w);
+                final winWidth =
+                    math.max(8.0, winLenMs / totalMs * w);
+                final curLeft = (curMs / totalMs * w) - 1.5;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (d) {
+                    final pct =
+                        (d.localPosition.dx / w).clamp(0.0, 1.0);
+                    widget.onSeek(Duration(
+                        milliseconds: (pct * totalMs).round()));
+                  },
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      // 全体トラック
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 4,
+                        child: Container(
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: AppTheme.bgHover,
+                            borderRadius: BorderRadius.circular(1.5),
+                          ),
+                        ),
+                      ),
+                      // 表示中の窓
+                      Positioned(
+                        left: winLeft,
+                        top: 3,
+                        child: Container(
+                          width: winWidth,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color:
+                                AppTheme.accent.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(2.5),
+                          ),
+                        ),
+                      ),
+                      // 再生位置
+                      Positioned(
+                        left: curLeft,
+                        top: 1,
+                        child: Container(
+                          width: 3,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(1.5),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          )
+        : null;
+    final time = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _formatTime(widget.currentTime, showFraction: true),
+          maxLines: 1,
+          style: const TextStyle(
+            fontSize: 16,
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.w700,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+        Text(
+          '/ ${_formatTime(widget.totalDuration)}',
+          maxLines: 1,
+          style: const TextStyle(
+            fontSize: 11,
+            color: AppTheme.textMuted,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+    final back = _SkipButton(
+      icon: Icons.fast_rewind_rounded,
+      label: label,
+      onTap: () => _seekBy(-_skipMs),
+      onLongPress: _showSettings,
+    );
+    final forward = _SkipButton(
+      icon: Icons.fast_forward_rounded,
+      label: label,
+      onTap: () => _seekBy(_skipMs),
+      onLongPress: _showSettings,
+    );
+    final settings = _SettingsButton(
+      label: _formatSpeed(widget.playbackSpeed),
+      isMuted: widget.isMuted,
+      isActive: settingsActive,
+      onTap: _showSettings,
+    );
+
+    if (widget.singleRow) {
+      return Container(
+        height: CompactPlaybackBar.singleRowHeight + widget.bottomInset,
+        padding: EdgeInsets.only(left: 4, right: 8, bottom: widget.bottomInset),
+        child: Row(
+          children: [
+            back,
+            _PlayPauseButton(
+              isPlaying: widget.isPlaying,
+              isLoading: widget.isLoading,
+              onTap: widget.onTogglePlay,
+              size: 42,
+            ),
+            forward,
+            const SizedBox(width: 6),
+            // 長い動画で時刻の桁が増えても、シークバーの幅を保つ
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 84),
+              child: FittedBox(fit: BoxFit.scaleDown, child: time),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [seekBar, ?overviewBar],
+              ),
+            ),
+            settings,
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: EdgeInsets.only(top: 2, bottom: 8 + widget.bottomInset),
       decoration: BoxDecoration(
@@ -257,144 +479,10 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
         mainAxisSize: MainAxisSize.min,
         children: [
           // シークバーは画面幅いっぱいに取る
-          SizedBox(
-            height: 36,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    SliderTheme(
-                      data: SliderThemeData(
-                        activeTrackColor: AppTheme.accent,
-                        inactiveTrackColor: AppTheme.bgHover,
-                        thumbColor: AppTheme.accent,
-                        thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 8),
-                        trackHeight: 4,
-                        overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: _trackInset),
-                        overlayColor:
-                            AppTheme.accent.withValues(alpha: 0.15),
-                      ),
-                      child: Slider(
-                        value: progress,
-                        onChangeStart: (_) {
-                          widget.onScrubStart?.call();
-                        },
-                        onChanged: (v) {
-                          widget.onSeek(Duration(
-                              milliseconds:
-                                  (winStartMs + v * winLenMs).round()));
-                        },
-                        onChangeEnd: (_) {
-                          widget.onScrubEnd?.call();
-                        },
-                      ),
-                    ),
-                    // 選択中レイヤーの俯瞰（表示範囲の帯 + 動きの区間）を
-                    // トラックの上の余白に重ねる。タッチはスライダーに透過
-                    if (widget.layerStart != null)
-                      Positioned(
-                        // トラックが内側に寄るのに合わせる
-                        left: _trackInset,
-                        right: _trackInset,
-                        top: 4,
-                        height: 10,
-                        child: IgnorePointer(
-                          child: CustomPaint(
-                            painter: _LayerStripPainter(
-                              winStartMs: winStartMs,
-                              winLenMs: winLenMs,
-                              layerStartMs: widget.layerStart
-                                      ?.inMilliseconds
-                                      .toDouble() ??
-                                  0,
-                              layerEndMs: widget.layerEnd
-                                      ?.inMilliseconds
-                                      .toDouble() ??
-                                  totalMs,
-                              motionStartMs: widget.motionStart
-                                  ?.inMilliseconds
-                                  .toDouble(),
-                              motionEndMs: widget.motionEnd
-                                  ?.inMilliseconds
-                                  .toDouble(),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-          ),
-          if (_zoom > 1.0 && totalMs > 0) ...[
+          seekBar,
+          if (overviewBar != null) ...[
             const SizedBox(height: 2),
-            Container(
-              height: 12,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: _trackInset),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final w = constraints.maxWidth;
-                  final winLeft = (winStartMs / totalMs * w);
-                  final winWidth =
-                      math.max(8.0, winLenMs / totalMs * w);
-                  final curLeft = (curMs / totalMs * w) - 1.5;
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (d) {
-                      final pct =
-                          (d.localPosition.dx / w).clamp(0.0, 1.0);
-                      widget.onSeek(Duration(
-                          milliseconds: (pct * totalMs).round()));
-                    },
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        // 全体トラック
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: 4,
-                          child: Container(
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: AppTheme.bgHover,
-                              borderRadius: BorderRadius.circular(1.5),
-                            ),
-                          ),
-                        ),
-                        // 表示中の窓
-                        Positioned(
-                          left: winLeft,
-                          top: 3,
-                          child: Container(
-                            width: winWidth,
-                            height: 5,
-                            decoration: BoxDecoration(
-                              color:
-                                  AppTheme.accent.withValues(alpha: 0.7),
-                              borderRadius: BorderRadius.circular(2.5),
-                            ),
-                          ),
-                        ),
-                        // 再生位置
-                        Positioned(
-                          left: curLeft,
-                          top: 1,
-                          child: Container(
-                            width: 3,
-                            height: 9,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(1.5),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
+            overviewBar,
           ],
           const SizedBox(height: 2),
           // 操作は大きさで優先度を付ける: 再生 > スキップ > 時刻・設定。
@@ -408,39 +496,10 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _formatTime(widget.currentTime, showFraction: true),
-                          maxLines: 1,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            color: AppTheme.textPrimary,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        Text(
-                          '/ ${_formatTime(widget.totalDuration)}',
-                          maxLines: 1,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppTheme.textMuted,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: time,
                   ),
                 ),
-                _SkipButton(
-                  icon: Icons.fast_rewind_rounded,
-                  label: label,
-                  onTap: () => _seekBy(-_skipMs),
-                  onLongPress: _showSettings,
-                ),
+                back,
                 const SizedBox(width: 14),
                 _PlayPauseButton(
                   isPlaying: widget.isPlaying,
@@ -448,22 +507,12 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                   onTap: widget.onTogglePlay,
                 ),
                 const SizedBox(width: 14),
-                _SkipButton(
-                  icon: Icons.fast_forward_rounded,
-                  label: label,
-                  onTap: () => _seekBy(_skipMs),
-                  onLongPress: _showSettings,
-                ),
+                forward,
                 Expanded(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerRight,
-                    child: _SettingsButton(
-                      label: _formatSpeed(widget.playbackSpeed),
-                      isMuted: widget.isMuted,
-                      isActive: settingsActive,
-                      onTap: _showSettings,
-                    ),
+                    child: settings,
                   ),
                 ),
               ],
@@ -714,22 +763,24 @@ class _PlayPauseButton extends StatelessWidget {
   final bool isPlaying;
   final bool isLoading;
   final VoidCallback onTap;
+  final double size;
 
   const _PlayPauseButton({
     required this.isPlaying,
     required this.isLoading,
     required this.onTap,
+    this.size = 64,
   });
 
   @override
   Widget build(BuildContext context) {
     final Widget icon;
     if (isLoading) {
-      icon = const SizedBox(
-        key: ValueKey('loading'),
-        width: 26,
-        height: 26,
-        child: CircularProgressIndicator(
+      icon = SizedBox(
+        key: const ValueKey('loading'),
+        width: size * 0.4,
+        height: size * 0.4,
+        child: const CircularProgressIndicator(
           strokeWidth: 2.8,
           color: Colors.white,
         ),
@@ -738,7 +789,7 @@ class _PlayPauseButton extends StatelessWidget {
       icon = Icon(
         isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
         key: ValueKey(isPlaying ? 'pause' : 'play'),
-        size: 36,
+        size: size * 0.56,
         color: Colors.white,
       );
     }
@@ -748,8 +799,8 @@ class _PlayPauseButton extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        width: 64,
-        height: 64,
+        width: size,
+        height: size,
         decoration: BoxDecoration(
           color: AppTheme.accent,
           shape: BoxShape.circle,

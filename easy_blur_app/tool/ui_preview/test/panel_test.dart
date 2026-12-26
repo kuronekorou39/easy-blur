@@ -177,12 +177,20 @@ void main() {
     });
   }
 
-  for (final id in ['landscape', 'wide']) {
-    testWidgets('シートを開いたまま保存・顔検出しても、映像の大きさは変わらない ($id)', (tester) async {
+  for (final (id, size) in [
+    ('landscape', const Size(375, 667)),
+    ('wide', const Size(375, 667)),
+    ('landscape', const Size(667, 375)),
+    ('wide', const Size(667, 375)),
+  ]) {
+    testWidgets('パネルを開いたまま保存・顔検出しても、映像の大きさは変わらない'
+        ' ($id ${size.width.toInt()})', (tester) async {
       await tester.runAsync(createSamples);
-      await resize(tester, const Size(375, 667));
+      await resize(tester, size);
       await open(tester, id);
-      await tester.tap(find.text('開く'));
+      await tester.tap(
+        size.width > size.height ? find.byTooltip('レイヤー') : find.text('開く'),
+      );
       await settle(tester);
       final video = tester.getRect(find.byType(VideoPlayer));
 
@@ -199,7 +207,7 @@ void main() {
             : native.future,
       );
 
-      await tester.tap(find.text('顔検出'));
+      await tester.tap(find.byType(DetectFacesButton));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(FaceScanCard), findsOneWidget);
@@ -226,6 +234,73 @@ void main() {
       );
     });
   }
+
+  for (final (name, size, id) in [
+    ('iPhone SE に横動画', const Size(667, 375), 'landscape'),
+    ('iPhone 12 に横動画', const Size(844, 390), 'landscape'),
+    ('iPhone 12 に縦動画', const Size(844, 390), 'portrait'),
+    ('iPhone 12 に横に細長い動画', const Size(844, 390), 'wide'),
+    ('iPhone 12 に横の写真', const Size(844, 390), 'image'),
+  ]) {
+    testWidgets('横向きの$name: パネルで映像を縮めず、追加したものも隠れない', (tester) async {
+      await tester.runAsync(createSamples);
+      await resize(tester, size);
+      await open(tester, id);
+      final canvas = find.byType(
+        id == 'image' ? CustomPaint : VideoPlayer,
+      );
+      Size media() => id == 'image' ? Size.zero : tester.getSize(canvas);
+      final before = media();
+      void expectSame() {
+        expect(media().width, closeTo(before.width, 0.1));
+        expect(media().height, closeTo(before.height, 0.1));
+      }
+
+      final panel = find.byType(LayerSidePanel);
+      // 開いて始まるのは、映像を隠さないときだけ
+      if (panel.evaluate().isEmpty) {
+        await tester.tap(find.byTooltip('レイヤー'));
+        await settle(tester);
+      }
+      expectSame();
+
+      for (final side in ['右に移す', '左に移す']) {
+        await tester.tap(find.byTooltip(side));
+        await settle(tester);
+        expectSame();
+        await tester.tap(find.byType(AddLayerTile));
+        await settle(tester);
+        final overlay = find.byType(MosaicOverlay).last;
+        final added = tester.widget<MosaicOverlay>(overlay).canvasRect.shift(
+          tester.getTopLeft(
+            find.ancestor(of: overlay, matching: find.byType(Stack)).first,
+          ),
+        );
+        expect(added.overlaps(tester.getRect(panel)), isFalse,
+            reason: '$side $added ${tester.getRect(panel)}');
+      }
+      await tester.tap(find.byTooltip('レイヤー'));
+      await settle(tester);
+      expect(panel, findsNothing);
+      expectSame();
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+  }
+
+  testWidgets('出力プレビュー中の戻る操作は、プレビューだけを閉じる', (tester) async {
+    await tester.runAsync(createSamples);
+    await resize(tester, const Size(844, 390));
+    await open(tester, 'landscape');
+    await tester.tap(find.byTooltip('出力プレビュー'));
+    await settle(tester);
+    expect(find.text('出力プレビュー'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('出力プレビュー'), findsNothing);
+    expect(find.byTooltip('レイヤー'), findsOneWidget);
+    await close(tester);
+  });
 
   testWidgets('パネルの左右は、開き直しても覚えている', (tester) async {
     await tester.runAsync(createSamples);

@@ -9,11 +9,13 @@ import '../models/models.dart';
 import '../painters/mosaic_painter.dart';
 import '../utils/editor_layout.dart';
 import '../utils/editor_settings.dart';
+import '../utils/landscape_layout.dart';
 import '../utils/project_history.dart';
 import '../utils/project_storage.dart';
 import '../utils/theme.dart';
 import '../widgets/editor_bottom_sheet.dart';
 import '../widgets/floating_action_button_row.dart';
+import '../widgets/landscape_editor.dart';
 import '../widgets/layer_panel.dart';
 import '../widgets/layer_side_panel.dart';
 import '../widgets/mosaic_overlay.dart';
@@ -134,8 +136,13 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
 
   // --- レイヤー管理 ---
 
-  void _addLayer() {
-    final position = _placement == PanelPlacement.overlay && _isSidePanelOpen
+  /// 新しいレイヤーを置く位置。パネルに隠れていない部分の中央
+  Offset _newLayerPosition() {
+    final landscape = _landscape;
+    if (landscape != null) {
+      return landscape.uncoveredCenter(panelOpen: _isSidePanelOpen);
+    }
+    return _placement == PanelPlacement.overlay && _isSidePanelOpen
         ? EditorLayout.uncoveredCenter(
             screen: MediaQuery.sizeOf(context),
             media: _imageSize,
@@ -143,6 +150,10 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
             panelOnRight: EditorSettings.panelOnRight.value,
           )
         : _imageSize.center(Offset.zero);
+  }
+
+  void _addLayer() {
+    final position = _newLayerPosition();
     setState(() {
       final layer = _project.addLayer();
       layer.addPathKeyframe(PathPoint(
@@ -600,7 +611,10 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
                     error: _loadError!,
                     onBack: _handleBack,
                   )
-                : _buildEditor(),
+                : ValueListenableBuilder(
+                    valueListenable: EditorSettings.panelOnRight,
+                    builder: (context, _, _) => _buildEditor(),
+                  ),
       ),
     );
   }
@@ -618,8 +632,21 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
         reservedHeight: _reservedHeight,
       );
 
+  /// スマートフォンを横にしたときの配置。それ以外は null
+  LandscapeLayout? get _landscape {
+    final screen = MediaQuery.sizeOf(context);
+    if (!LandscapeLayout.applies(screen)) return null;
+    return LandscapeLayout(
+      screen: screen,
+      padding: MediaQuery.paddingOf(context),
+      media: _imageSize,
+      onRight: EditorSettings.panelOnRight.value,
+    );
+  }
+
   bool get _isSidePanelOpen =>
       _sidePanelOpen ??
+      _landscape?.panelFitsBeside ??
       EditorLayout.sidePanelFitsBeside(
         screen: MediaQuery.sizeOf(context),
         media: _imageSize,
@@ -650,6 +677,34 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
       onReorder: _reorderLayers,
     );
 
+    void setPanelOpen(bool open) => setState(() => _sidePanelOpen = open);
+    final landscape = _landscape;
+    // フローティング戻る/保存ボタン + Undo/Redo
+    // 画像はリアルタイムで保存と同じ見た目になるためプレビューボタン不要
+    final buttons = FloatingActionButtonRow(
+      onBack: _handleBack,
+      onSave: _saveImage,
+      isSaving: _saving,
+      onUndo: _undo,
+      onRedo: _redo,
+      canUndo: _history.canUndo,
+      canRedo: _history.canRedo,
+      vertical: landscape != null,
+      onToggleLayers: () => setPanelOpen(!_isSidePanelOpen),
+      layerCount: _project.layers.length,
+    );
+    if (landscape != null) {
+      return LandscapeEditor(
+        layout: landscape,
+        canvas: _buildCanvas(),
+        rail: buttons,
+        isPanelOpen: _isSidePanelOpen,
+        onPanelOpenChanged: setPanelOpen,
+        layerCount: _project.layers.length,
+        panel: layerPanel,
+      );
+    }
+
     return Stack(
       children: [
         Column(
@@ -660,7 +715,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
                 canvas: _buildCanvas(),
                 enabled: useSidePanel,
                 isOpen: _isSidePanelOpen,
-                onOpenChanged: (open) => setState(() => _sidePanelOpen = open),
+                onOpenChanged: setPanelOpen,
                 layerCount: _project.layers.length,
                 panel: layerPanel,
               ),
@@ -681,17 +736,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
               ),
           ],
         ),
-        // フローティング戻る/保存ボタン + Undo/Redo
-        // 画像はリアルタイムで保存と同じ見た目になるためプレビューボタン不要
-        FloatingActionButtonRow(
-          onBack: _handleBack,
-          onSave: _saveImage,
-          isSaving: _saving,
-          onUndo: _undo,
-          onRedo: _redo,
-          canUndo: _history.canUndo,
-          canRedo: _history.canRedo,
-        ),
+        buttons,
       ],
     );
   }
