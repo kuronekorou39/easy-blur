@@ -28,6 +28,9 @@
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>編集する写真・動画を選ぶためと、保存先の「Easy Blur」アルバムに入れるために使用します。</string>
+	<!-- 「選択した写真のみ」の許可のとき、保存のたびに写真を選び足す画面が出るのを止める -->
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>編集した写真・動画を保存するために使用します。</string>
 	<key>UIApplicationSceneManifest</key>

@@ -76,9 +76,9 @@ void main() {
       for (final e in find.byType(Text).evaluate()) (e.widget as Text).data,
     ];
     expect(find.text('動画を保存しました'), findsOneWidget, reason: '$shown');
-    // アルバムに入れられるのは、写真全体への許可があるときだけ
+    // 「追加のみ」の許可では、アルバムを扱えない
     expect(
-      find.text(access == 'full' ? '写真アプリの「Easy Blur」アルバム' : '写真アプリ'),
+      find.text(access == 'add' ? '写真アプリ' : '写真アプリの「Easy Blur」アルバム'),
       findsOneWidget,
       reason: '$shown',
     );

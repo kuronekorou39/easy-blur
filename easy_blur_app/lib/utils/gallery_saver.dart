@@ -19,8 +19,7 @@ class GallerySaveException implements Exception {
 
 /// 写真アプリへの保存。
 ///
-/// iPhone では、アルバムに入れるには写真全体への許可が要る。許可が「追加のみ」や
-/// 「選択した写真のみ」のときは、アルバムに入れずに保存する。
+/// iPhone では、許可が「追加のみ」のときはアルバムを扱えないので、アルバムに入れずに保存する。
 /// 保存できないときは [GallerySaveException] を投げる
 class GallerySaver {
   static const _album = 'Easy Blur';
@@ -48,7 +47,7 @@ class GallerySaver {
         await put(_album);
         return '写真アプリの「$_album」アルバム';
       } on GalException catch (e) {
-        // 「選択した写真のみ」では、許可があってもアルバムを作れない
+        // アルバムに入れられないだけなら、入れずに保存する
         const retryable = {
           GalExceptionType.accessDenied,
           GalExceptionType.unexpected,
