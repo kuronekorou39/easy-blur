@@ -1,6 +1,7 @@
 // iOS シミュレーターで本物のアプリを動かし、保存ボタンから写真アプリへの保存までと、
 // 途中で別のアプリに切り替えたときの動きを確かめる。
 // CI（.github/workflows/ios-video-check.yml）が integration_test/ に写して実行する
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:easy_blur_app/models/models.dart';
@@ -9,6 +10,7 @@ import 'package:easy_blur_app/utils/theme.dart';
 import 'package:easy_blur_app/utils/video_exporter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/common.dart';
 import 'package:integration_test/integration_test.dart';
 
 /// 見本の動画があるフォルダ（シミュレーターからは Mac のファイルが見える）
@@ -41,7 +43,14 @@ EditorProject project(String file, Size size) => EditorProject(
     );
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // 結果は CI 側のスクリプトがファイルで受け取る
+  tearDownAll(() {
+    File('$samples/app_result.json').writeAsStringSync(jsonEncode({
+      for (final MapEntry(:key, :value) in binding.results.entries)
+        key: value is Failure ? value.details : value,
+    }));
+  });
 
   testWidgets('保存ボタンから写真アプリに保存できる', (tester) async {
     await tester.pumpWidget(MaterialApp(

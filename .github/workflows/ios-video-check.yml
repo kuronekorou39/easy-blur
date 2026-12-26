@@ -86,15 +86,21 @@ jobs:
           python3 tool/ios_video_check/samples.py "$SAMPLES"
           ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=60 \
             -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$SAMPLES/long.mp4"
+      # flutter test はアプリを入れ直して写真への許可を消してしまうので、
+      # 確認用の画面を組み込んだアプリを作り、許可を与えてから起動する
       - name: Build for simulator
-        run: flutter build ios --simulator --debug
-      - name: Allow photo access
+        run: |
+          flutter build ios --simulator --debug \
+            --target integration_test/app_test.dart --dart-define=SAMPLES="$SAMPLES"
+      - name: Install and allow photo access
         run: |
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install "$DEVICE" build/ios/iphonesimulator/Runner.app
           xcrun simctl privacy "$DEVICE" grant photos com.easyblur.easyBlurApp
       - name: Run app
+        timeout-minutes: 8
         run: |
+          xcrun simctl launch --console-pty "$DEVICE" com.easyblur.easyBlurApp > app.log 2>&1 &
           (
             while [ ! -f "$SAMPLES/switch_now" ]; do sleep 0.2; done
             sleep 1
@@ -102,11 +108,18 @@ jobs:
             sleep 5
             xcrun simctl launch "$DEVICE" com.easyblur.easyBlurApp
           ) &
-          flutter test integration_test/app_test.dart -d "$DEVICE" --dart-define=SAMPLES="$SAMPLES"
+          while [ ! -f "$SAMPLES/app_result.json" ]; do sleep 1; done
+          cat "$SAMPLES/app_result.json"
+          python3 -c "
+          import json, sys
+          results = json.load(open(sys.argv[1]))
+          sys.exit(len(results) != 2 or any(v != 'success' for v in results.values()))
+          " "$SAMPLES/app_result.json"
       - name: Collect results
         if: always()
         run: |
           mkdir -p saved
+          cp app.log saved/ || true
           xcrun simctl io "$DEVICE" screenshot saved/screen.png || true
           find ~/Library/Developer/CoreSimulator/Devices/"$DEVICE"/data/Media/DCIM \
             -iname '*.mp4' -exec cp {} saved/ \; || true
