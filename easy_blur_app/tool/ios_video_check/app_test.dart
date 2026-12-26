@@ -1,6 +1,7 @@
 // iOS シミュレーターで本物のアプリを動かし、保存ボタンから写真アプリへの保存までと、
 // 途中で別のアプリに切り替えたときの動きを確かめる。
-// CI（.github/workflows/ios-video-check.yml）が integration_test/ に写して実行する
+// CI（.github/workflows/ios-video-check.yml）が integration_test/ に写してアプリに組み込み、
+// run_app.sh が写真への許可を変えながら起動する
 import 'dart:convert';
 import 'dart:io';
 
@@ -44,11 +45,16 @@ EditorProject project(String file, Size size) => EditorProject(
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  // 結果は CI 側のスクリプトがファイルで受け取る
+  final access = File('$samples/access').readAsStringSync().trim();
+  var shown = <String?>[];
+  // 結果は run_app.sh がファイルで受け取る
   tearDownAll(() {
-    File('$samples/app_result.json').writeAsStringSync(jsonEncode({
-      for (final MapEntry(:key, :value) in binding.results.entries)
-        key: value is Failure ? value.details : value,
+    File('$samples/result_$access.json').writeAsStringSync(jsonEncode({
+      'tests': {
+        for (final MapEntry(:key, :value) in binding.results.entries)
+          key: value is Failure ? value.details : value,
+      },
+      'shown': shown,
     }));
   });
 
@@ -66,11 +72,20 @@ void main() {
           find.text('動画を保存しました').evaluate().isNotEmpty ||
           find.text('保存に失敗しました').evaluate().isNotEmpty,
     );
-    final shown = [
+    shown = [
       for (final e in find.byType(Text).evaluate()) (e.widget as Text).data,
     ];
     expect(find.text('動画を保存しました'), findsOneWidget, reason: '$shown');
+    // アルバムに入れられるのは、写真全体への許可があるときだけ
+    expect(
+      find.text(access == 'full' ? '写真アプリの「Easy Blur」アルバム' : '写真アプリ'),
+      findsOneWidget,
+      reason: '$shown',
+    );
   });
+
+  // 写真への許可には関係しないので、1回だけ確かめる
+  if (access != 'full') return;
 
   testWidgets('途中で別のアプリに切り替えると、理由を伝えて止まる', (tester) async {
     // 印のファイルを見つけた CI 側のスクリプトが、設定アプリを前面に出す
