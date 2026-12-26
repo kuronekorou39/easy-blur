@@ -44,6 +44,11 @@ def beep_time(path):
     return loud[0] / 48000 if len(loud) else None
 
 
+def extent(counts):
+    """塗りのある範囲。圧縮でにじんだだけの列や行は数えない"""
+    return np.flatnonzero(counts > counts.max() * 0.3)
+
+
 def check(folder, case, result):
     problems, notes = [], []
 
@@ -72,6 +77,10 @@ def check(folder, case, result):
     notes.append(f"{video['codec_name']} {int(video['bit_rate']) // 1000}kbps")
 
     before, after = frame_times(source), frame_times(output)
+    lead = 0
+    if before[0] > 0.01 and len(after) == len(before) + 1 and after[0] == 0:
+        # 映像が遅れて始まる動画では、始まるまでを黒いコマで埋める
+        lead, after = 1, after[1:]
     expect(len(before) == len(after), f"コマ数 {len(before)} → {len(after)}")
     if len(before) == len(after):
         gap = np.abs(before - after).max()
@@ -92,7 +101,7 @@ def check(folder, case, result):
     scale = min(1, 640 / max(width, height))
     w, h = round(width * scale), round(height * scale)
     old = frames(source, w, h, case.get("color"))
-    new = frames(output, w, h, "bt709")
+    new = frames(output, w, h, "bt709")[lead:]
     if len(old) != len(new):
         return name, problems, notes
 
@@ -102,14 +111,18 @@ def check(folder, case, result):
         start, end = case["range"]
         wanted = (after * 1000 >= start) & (after * 1000 <= end)
         expect((shown == wanted).all(), "表示する時間の範囲が違う")
+    if case.get("color"):
+        difference = np.abs(old - new).mean()
+        notes.append(f"差 {difference:.2f}")
+        expect(difference < 2.5, f"色が平均 {difference:.1f} 変わった")
     if case["box"]:
         worst = 0
         for image, time in zip(red, after):
             t = min(time / case["duration"], 1)
-            ys, xs = np.nonzero(image)
-            if len(xs) == 0:
+            if not image.any():
                 problems.append(f"{time:.3f} 秒のコマに塗りが無い")
                 break
+            xs, ys = extent(image.sum(axis=0)), extent(image.sum(axis=1))
             center = np.array([(xs.min() + xs.max() + 1) / 2 / w, (ys.min() + ys.max() + 1) / 2 / h])
             size = np.array([(xs.max() + 1 - xs.min()) / w, (ys.max() + 1 - ys.min()) / h])
             worst = max(worst, np.abs((center - (0.3 + 0.4 * t)) * (w, h)).max(),

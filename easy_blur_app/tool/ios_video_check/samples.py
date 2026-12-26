@@ -128,13 +128,18 @@ def build(folder: Path):
                 "-c:v", "libx265", "-tag:v", "hvc1", "-x265-params",
                 "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc"],
         640, 360, 1, gray=True)
-    colors = ["-f", "lavfi", "-i", "smptehdbars=size=640x480:rate=30:duration=1"]
-    add("color709", colors + ["-vf", "scale=out_color_matrix=bt709"] + H264, 640, 480, 1, color="bt709")
-    add("color601", colors + ["-vf", "scale=out_color_matrix=bt601"] + H264[:-6]
-        + ["-colorspace", "smpte170m", "-color_primaries", "bt709", "-color_trc", "bt709"],
-        640, 480, 1, color="bt601")
-    add("fullrange", colors + ["-vf", "scale=out_color_matrix=bt709:out_range=pc", "-color_range", "pc"]
-        + H264[:6] + ["-crf", "12", "-pix_fmt", "yuvj420p"] + H264[-6:], 640, 480, 1, color="bt709")
+    # 色の見本には何も重ねず、全体の色を比べる
+    hidden = [layer("fill", "rectangle", [(0, 0, 0, 1, 1, 20.0, 0.0)], 86400000)]
+    for name, matrix, tag, span in (
+        ("color709", "bt709", "bt709", "tv"),
+        ("color601", "bt601", "smpte170m", "tv"),
+        ("fullrange", "bt709", "bt709", "pc"),
+    ):
+        add(name, ["-f", "lavfi", "-i", "smptehdbars=size=640x480:rate=30:duration=1", "-vf",
+                   f"scale=out_color_matrix={matrix}:out_range={span},format=yuv420p,setparams="
+                   f"color_primaries=bt709:color_trc=bt709:colorspace={tag}:range={span}",
+                   "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12"],
+            640, 480, 1, layers=hidden, color=matrix)
     add("anamorphic", pattern(size="720x480") + ["-vf", "setsar=32/27"] + H264, 853, 480)
     add("uhd", pattern(size="3840x2160", duration=1) + H264, 3840, 2160, 1)
     add("tiny", pattern(size="128x96", duration=1) + H264, 128, 96, 1)

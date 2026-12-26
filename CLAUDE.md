@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 画像・動画にモザイク/ぼかしをかけるツール集。
 
-- **`easy_blur_app/`** — メインプロダクト。Flutter製・Android向けのモザイク・ぼかしエディターアプリ。画像/動画の両方に対応し、レイヤー・キーフレーム・Undo/Redo・自動保存を備える。編集はすべてデバイス内で処理される。
+- **`easy_blur_app/`** — メインプロダクト。Flutter製のモザイク・ぼかしエディターアプリ（Android / iPhone・iPad）。画像/動画の両方に対応し、レイヤー・キーフレーム・Undo/Redo・自動保存を備える。編集はすべてデバイス内で処理される。
 - **ルート直下の Web ツール**（`index.html` / `app.js` / `style.css`, `combine.html` / `combine.js` / `combine.css`）— ブラウザで直接開くだけで動く簡易ツール（モザイク、画像結合）。Flutter アプリとは独立しており依存関係はない。ビルド不要。
 
 以降のセクションは `easy_blur_app/` について記載する。
@@ -35,6 +35,14 @@ python tool/ui_preview/build.py     # 画面をブラウザーで確認する HT
 - アプリに新しいプラグインや MethodChannel を足したときは、`fakes.dart` にも見本の応答を足す。
 - 書体は `fonts.py` が PC の Noto Sans JP から作る（git 管理外）。実機の書体とは字の幅が少し違う。
 
+### iOS の動画の書き出しの確認（`tool/ios_video_check/`）
+
+手元に Mac が無くても iOS の書き出し（Swift）を確かめられるように、GitHub の Mac で動かす。`ios/Runner/*.swift` かこのフォルダを変えて push すると `.github/workflows/ios-video-check.yml` が走る。
+
+- `convert`: `samples.py` が変則的な動画（向き・コマの間隔・音声の形式・色など）を作り、`main.swift` が書き出し処理を直接通し、`verify.py` がコマ数・時刻・音声・色・モザイクの位置を元の動画と比べる。書き出した動画は Artifacts から取れる。
+- `app`: `app_test.dart` がシミュレーターで本物のアプリを操作し、写真アプリへの保存と、途中で別のアプリに切り替えたときの動きを確かめる。
+- 実機のカメラの Dolby Vision 動画、速さ、発熱は確かめられない。
+
 ## リリース手順
 
 1. `easy_blur_app/pubspec.yaml` の `version` を上げる
@@ -62,10 +70,12 @@ python tool/ui_preview/build.py     # 画面をブラウザーで確認する HT
 ### 描画：プレビューと書き出しは別実装
 
 - 編集中のプレビューは `lib/painters/mosaic_painter.dart`（`CustomPainter`）が Flutter 側で描画する。
-- 実際の動画書き出しは `lib/utils/video_exporter.dart` が `MethodChannel`（`com.easyblur.easy_blur_app/video_processor`）経由で Android ネイティブ側に処理を委譲する。ネイティブ実装は `android/app/src/main/kotlin/com/easyblur/easy_blur_app/`（`VideoMosaicProcessor.kt` が MediaCodec + OpenGL でモザイクを焼き込み、`MosaicRenderer.kt` / `FrameBlur.kt` / `InputSurface.kt` / `OutputSurface.kt` がその補助）。
+- 実際の動画書き出しは `lib/utils/video_exporter.dart` が `MethodChannel`（`com.easyblur.easy_blur_app/video_processor`）経由でネイティブ側に処理を委譲する。
+  - Android: `android/app/src/main/kotlin/com/easyblur/easy_blur_app/`（`VideoMosaicProcessor.kt` が MediaCodec + OpenGL でモザイクを焼き込み、`MosaicRenderer.kt` / `FrameBlur.kt` / `InputSurface.kt` / `OutputSurface.kt` がその補助）。
+  - iOS: `ios/Runner/`（`VideoMosaicProcessor.swift` が AVFoundation で読み書きし、`MosaicRenderer.swift` が Metal でモザイクを重ねる。受け口は `VideoProcessorChannel.swift`）。色は BT.709 にそろえるので、HDR の動画も SDR で保存される。裏に回ると iOS が描画を止めるため、中断して理由を伝える。
 - 顔の自動検出（Android のみ）は `FaceScanner.kt`（ML Kit）が `VideoFrameSampler.kt` で動画を先頭から1回通して読み、`lib/utils/face_track_builder.dart` が結果を人物ごとのレイヤーにまとめる。動画の読み取りは書き出しと共通の `VideoDecoders.kt` を通す（iPhone の Dolby Vision 動画を HEVC として読む処理がある）。
 - レイヤーは一覧の順に描かれ、後のものほど上に来る。どれも元の映像から作るため、粗いモザイクの上に細かいモザイクを重ねると、そこだけ細かく見える。
-- **この2系統は独立した実装**なので、モザイクの見た目やエフェクトの種類（`MosaicType`/`MosaicShape`）を変更する際は、Dart側の `MosaicPainter` とネイティブ側の `MosaicRenderer` の両方を確認・同期する必要がある。
+- **プレビュー・Android・iOS は独立した実装**なので、モザイクの見た目やエフェクトの種類（`MosaicType`/`MosaicShape`）を変更する際は、Dart側の `MosaicPainter` / `MosaicEffectLayer` と、ネイティブ側の `MosaicRenderer.kt` / `MosaicRenderer.swift` をすべて確認・同期する必要がある。
 
 ### 画面構成（`lib/screens/`, `lib/widgets/`）
 

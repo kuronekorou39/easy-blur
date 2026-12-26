@@ -82,8 +82,7 @@ jobs:
           name: easy-blur-apk
           path: easy_blur_app/build/app/outputs/flutter-apk/easy-blur-*.apk
 
-  # 署名なし IPA（自分で署名して入れる用）。失敗しても APK のリリースは止めない。
-  # 動画の保存（焼き込み）は Android のネイティブ実装のみで、iOS では使えない
+  # 署名なし IPA（自分で署名して入れる用）。失敗しても APK のリリースは止めない
   build-ios:
     runs-on: macos-26
     continue-on-error: true
