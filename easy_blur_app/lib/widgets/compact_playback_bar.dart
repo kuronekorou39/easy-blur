@@ -42,6 +42,9 @@ class CompactPlaybackBar extends StatefulWidget {
   /// （ジェスチャーバーなど）の高さを渡す
   final double bottomInset;
 
+  /// シークバーを拡大していないときの高さ（[bottomInset] を除く）
+  static const double baseHeight = 112.5;
+
   const CompactPlaybackBar({
     super.key,
     required this.isPlaying,
@@ -394,36 +397,42 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
             ),
           ],
           const SizedBox(height: 2),
-          // 操作は大きさで優先度を付ける: 再生 > スキップ > 時刻・設定
+          // 操作は大きさで優先度を付ける: 再生 > スキップ > 時刻・設定。
+          // 幅が足りないとき（iPad の細い画面分割や、長い動画の時刻）は
+          // 優先度の低い両端を縮めて収める
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _formatTime(widget.currentTime, showFraction: true),
-                        maxLines: 1,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          color: AppTheme.textPrimary,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _formatTime(widget.currentTime, showFraction: true),
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            color: AppTheme.textPrimary,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                      Text(
-                        '/ ${_formatTime(widget.totalDuration)}',
-                        maxLines: 1,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.textMuted,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                        Text(
+                          '/ ${_formatTime(widget.totalDuration)}',
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.textMuted,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 _SkipButton(
@@ -446,7 +455,8 @@ class _CompactPlaybackBarState extends State<CompactPlaybackBar> {
                   onLongPress: _showSettings,
                 ),
                 Expanded(
-                  child: Align(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
                     alignment: Alignment.centerRight,
                     child: _SettingsButton(
                       label: _formatSpeed(widget.playbackSpeed),

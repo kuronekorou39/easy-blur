@@ -7,11 +7,15 @@ import 'package:gal/gal.dart';
 import 'package:path/path.dart' as p;
 import '../models/models.dart';
 import '../painters/mosaic_painter.dart';
+import '../utils/editor_layout.dart';
+import '../utils/editor_settings.dart';
 import '../utils/project_history.dart';
 import '../utils/project_storage.dart';
 import '../utils/theme.dart';
 import '../widgets/editor_bottom_sheet.dart';
 import '../widgets/floating_action_button_row.dart';
+import '../widgets/layer_panel.dart';
+import '../widgets/layer_side_panel.dart';
 import '../widgets/mosaic_overlay.dart';
 
 class ImageEditorScreen extends StatefulWidget {
@@ -31,6 +35,13 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
   bool _saving = false;
   String? _loadError;
   final GlobalKey _canvasKey = GlobalKey();
+
+  /// 重ねるパネルを開いているか。ユーザーが開閉するまでは
+  /// null で、画像を隠さないときだけ開いておく
+  bool? _sidePanelOpen;
+
+  /// パネルの位置が変わっても、詳細を開いた状態などを保つ
+  final GlobalKey _layerPanelKey = GlobalKey();
 
   final ProjectHistory _history = ProjectHistory();
   Timer? _historyPushTimer;
@@ -124,11 +135,19 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
   // --- レイヤー管理 ---
 
   void _addLayer() {
+    final position = _placement == PanelPlacement.overlay && _isSidePanelOpen
+        ? EditorLayout.uncoveredCenter(
+            screen: MediaQuery.sizeOf(context),
+            media: _imageSize,
+            reservedHeight: _reservedHeight,
+            panelOnRight: EditorSettings.panelOnRight.value,
+          )
+        : _imageSize.center(Offset.zero);
     setState(() {
       final layer = _project.addLayer();
       layer.addPathKeyframe(PathPoint(
         time: Duration.zero,
-        position: Offset(_imageSize.width / 2, _imageSize.height / 2),
+        position: position,
       ));
       layer.addStyleKeyframe(StylePoint(
         time: Duration.zero,
@@ -533,12 +552,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
             borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
             side: BorderSide(color: color.withValues(alpha: 0.4)),
           ),
-          margin: EdgeInsets.fromLTRB(
-            16,
-            0,
-            16,
-            MediaQuery.of(context).size.height * 0.12,
-          ),
+          margin: EditorLayout.noticeMargin(MediaQuery.sizeOf(context)),
           duration: const Duration(seconds: 3),
         ),
       );
@@ -591,39 +605,80 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
     );
   }
 
+  /// 上部のフローティングボタンの高さと余白
+  static const double _topBarHeight = 60;
+
+  /// パネルの位置によらず使う高さ
+  double get _reservedHeight =>
+      MediaQuery.paddingOf(context).vertical + _topBarHeight;
+
+  PanelPlacement get _placement => EditorLayout.placementFor(
+        screen: MediaQuery.sizeOf(context),
+        media: _imageSize,
+        reservedHeight: _reservedHeight,
+      );
+
+  bool get _isSidePanelOpen =>
+      _sidePanelOpen ??
+      EditorLayout.sidePanelFitsBeside(
+        screen: MediaQuery.sizeOf(context),
+        media: _imageSize,
+        reservedHeight: _reservedHeight,
+      );
+
   Widget _buildEditor() {
-    final topInset = MediaQuery.of(context).padding.top;
-    // 上部余白: SafeArea + フローティングボタン高 + 余白
-    final topMargin = topInset + 60;
+    final padding = MediaQuery.paddingOf(context);
+    final placement = _placement;
+    final useSidePanel = placement == PanelPlacement.overlay;
+
+    final layerPanel = LayerPanel(
+      key: _layerPanelKey,
+      layers: _project.layers,
+      selectedIndex: _project.selectedLayerIndex,
+      onTypeChanged: _onTypeChanged,
+      onShapeChanged: _onShapeChanged,
+      onInvertedChanged: _onInvertedChanged,
+      onFillColorChanged: _onFillColorChanged,
+      onIntensityChanged: _onIntensityChanged,
+      onRotationChanged: _onRotationChanged,
+      onBarAngleChanged: _onBarAngleChanged,
+      onSelect: _selectLayer,
+      onAdd: _addLayer,
+      onDelete: _deleteLayer,
+      onToggleVisibility: _toggleVisibility,
+      onToggleLocked: _toggleLocked,
+      onReorder: _reorderLayers,
+    );
+
     return Stack(
       children: [
         Column(
           children: [
-            SizedBox(height: topMargin),
+            SizedBox(height: padding.top + _topBarHeight),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                child: _buildCanvas(),
+              child: LayerSidePanelArea(
+                canvas: _buildCanvas(),
+                enabled: useSidePanel,
+                isOpen: _isSidePanelOpen,
+                onOpenChanged: (open) => setState(() => _sidePanelOpen = open),
+                layerCount: _project.layers.length,
+                panel: layerPanel,
               ),
             ),
-            EditorBottomSheet(
-              selectedLayer: _project.selectedLayer,
-              layers: _project.layers,
-              selectedIndex: _project.selectedLayerIndex,
-              onTypeChanged: _onTypeChanged,
-              onShapeChanged: _onShapeChanged,
-              onInvertedChanged: _onInvertedChanged,
-              onFillColorChanged: _onFillColorChanged,
-              onIntensityChanged: _onIntensityChanged,
-              onRotationChanged: _onRotationChanged,
-              onBarAngleChanged: _onBarAngleChanged,
-              onSelectLayer: _selectLayer,
-              onAddLayer: _addLayer,
-              onDeleteLayer: _deleteLayer,
-              onToggleVisibility: _toggleVisibility,
-              onToggleLocked: _toggleLocked,
-              onReorderLayers: _reorderLayers,
-            ),
+            if (useSidePanel)
+              SizedBox(height: padding.bottom)
+            else
+              EditorBottomSheet(
+                layerCount: _project.layers.length,
+                onAdd: _addLayer,
+                openHeight: EditorLayout.bottomPanelHeight(
+                  screen: MediaQuery.sizeOf(context),
+                  media: _imageSize,
+                  reservedHeight: _reservedHeight,
+                ),
+                docked: placement == PanelPlacement.bottom,
+                child: layerPanel,
+              ),
           ],
         ),
         // フローティング戻る/保存ボタン + Undo/Redo

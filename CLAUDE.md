@@ -21,9 +21,19 @@ flutter analyze                     # 静的解析（flutter_lints）
 flutter test                        # テスト実行
 flutter test test/widget_test.dart  # 単一テストファイルの実行
 dart run flutter_launcher_icons     # assets/icon/ の PNG からランチャーアイコンを再生成
+python tool/ui_preview/build.py     # 画面をブラウザーで確認する HTML を build/ui_preview.html に作る
+(cd tool/ui_preview && flutter test) # 端末の大きさごとに全画面のはみ出しとパネルの動きを調べる（build.py を一度実行してから）
 ```
 
-テストは現状 `test/widget_test.dart`（デフォルトのウィジェット起動テストのみ）で、ロジックに対する単体テストは無い。
+テストは `test/models/`・`test/utils/`（モデルとロジック）と `test/widget_test.dart`（起動）にある。
+
+### 画面の確認（`tool/ui_preview/`）
+
+アプリの画面コードをそのまま Web 用にビルドし、1つの HTML にまとめる開発用の別パッケージ。端末の大きさ・向き・見本の動画や画像を切り替えて、レイアウトと操作の流れを確かめられる。アプリ本体の依存関係には影響しない。
+
+- 動画の再生・ファイル・顔検出・保存は `lib/fakes.dart` の見本に差し替えている。ネイティブ側の処理、実際のモザイクの焼き込み、性能は確認できない。
+- アプリに新しいプラグインや MethodChannel を足したときは、`fakes.dart` にも見本の応答を足す。
+- 書体は `fonts.py` が PC の Noto Sans JP から作る（git 管理外）。実機の書体とは字の幅が少し違う。
 
 ## リリース手順
 
@@ -61,6 +71,9 @@ dart run flutter_launcher_icons     # assets/icon/ の PNG からランチャー
 
 - `HomeScreen`（プロジェクト一覧・新規作成）→ `ImageEditorScreen` / `VideoEditorScreen` にメディア種別で分岐。
 - `VideoEditorScreen`（約1800行）と `LayerPanel`（約1900行、`lib/widgets/`）が最も規模が大きく、レイヤー管理・動きの記録・シークバー・再生制御などの中心的なロジックを持つ。
+- 画面の大きさに応じた配置は `lib/utils/editor_layout.dart` で決める。幅700・高さ500以上ならタブレット用、それ未満はスマートフォン用。端末の種類では判断しないので、iPad の画面分割で狭いときはスマートフォン用になる。
+- **レイヤーパネルのために動画・画像を小さくしない**。最大に映したとき下に十分な空きがあれば、そこに収まる高さで置く（`EditorBottomSheet`。スマートフォンでは開閉、タブレットでは開いたまま）。空きが無ければ、動画・画像に重ねて左右どちらかから開閉する（`LayerSidePanelArea`）。左右の選択は `EditorSettings`（`settings.json`）に覚える。
+- 画面の向きは `main.dart` の `_OrientationPolicy` が決める（短辺600未満の画面は縦に固定、それ以上は回転に任せる）。
 - 編集UI部品（`CompactPlaybackBar`、`MosaicOverlay`、`PathOverlay` など）は `lib/widgets/` に配置し、画像/動画両編集画面から共有される。
 
 ## 守るべきルール

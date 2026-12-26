@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
+import '../utils/editor_layout.dart';
 import '../utils/project_storage.dart';
 import '../utils/theme.dart';
 import '../utils/update_checker.dart';
@@ -211,6 +214,8 @@ class _HomeScreenState extends State<HomeScreen>
           SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
+                final wide =
+                    constraints.maxWidth >= EditorLayout.tabletMinWidth;
                 return SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(
                       horizontal: AppTheme.spaceXl),
@@ -219,21 +224,30 @@ class _HomeScreenState extends State<HomeScreen>
                       minHeight: constraints.maxHeight,
                     ),
                     child: IntrinsicHeight(
-                      child: Column(
-                        children: [
-                          const SizedBox(height: 48),
-                          _buildHeader(),
-                          const SizedBox(height: 40),
-                          _buildPickButtons(),
-                          if (_projects.isNotEmpty || _loadingProjects) ...[
-                            const SizedBox(height: 36),
-                            _buildContinueSection(),
-                          ],
-                          const Spacer(),
-                          const SizedBox(height: 24),
-                          _buildFooter(),
-                          const SizedBox(height: 16),
-                        ],
+                      // 広い画面では中央に寄せ、横に広がりすぎないようにする
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: _contentMaxWidth,
+                          ),
+                          child: Column(
+                            children: [
+                              const SizedBox(height: 48),
+                              _buildHeader(),
+                              const SizedBox(height: 40),
+                              _buildPickButtons(wide: wide),
+                              if (_projects.isNotEmpty ||
+                                  _loadingProjects) ...[
+                                const SizedBox(height: 36),
+                                _buildContinueSection(wide: wide),
+                              ],
+                              const Spacer(),
+                              const SizedBox(height: 24),
+                              _buildFooter(),
+                              const SizedBox(height: 16),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -310,7 +324,26 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  Widget _buildPickButtons() {
+  /// 広い画面での中身の幅の上限
+  static const double _contentMaxWidth = 880;
+
+  Widget _buildPickButtons({required bool wide}) {
+    final image = _MediaPickButton(
+      icon: Icons.image_rounded,
+      label: '新しい画像を編集',
+      sublabel: 'PNG · JPG · WebP',
+      color: AppTheme.accent,
+      loading: _picking,
+      onTap: () => _pickMedia(video: false),
+    );
+    final video = _MediaPickButton(
+      icon: Icons.videocam_rounded,
+      label: '新しい動画を編集',
+      sublabel: 'MP4 · MOV',
+      color: AppTheme.info,
+      loading: _picking,
+      onTap: () => _pickMedia(video: true),
+    );
     return AnimatedBuilder(
       animation: _introCtrl,
       builder: (context, _) {
@@ -320,34 +353,28 @@ class _HomeScreenState extends State<HomeScreen>
           opacity: t,
           child: Transform.translate(
             offset: Offset(0, 24 * (1 - t)),
-            child: Column(
-              children: [
-                _MediaPickButton(
-                  icon: Icons.image_rounded,
-                  label: '新しい画像を編集',
-                  sublabel: 'PNG · JPG · WebP',
-                  color: AppTheme.accent,
-                  loading: _picking,
-                  onTap: () => _pickMedia(video: false),
-                ),
-                const SizedBox(height: AppTheme.spaceMd),
-                _MediaPickButton(
-                  icon: Icons.videocam_rounded,
-                  label: '新しい動画を編集',
-                  sublabel: 'MP4 · MOV',
-                  color: AppTheme.info,
-                  loading: _picking,
-                  onTap: () => _pickMedia(video: true),
-                ),
-              ],
-            ),
+            child: wide
+                ? Row(
+                    children: [
+                      Expanded(child: image),
+                      const SizedBox(width: AppTheme.spaceMd),
+                      Expanded(child: video),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      image,
+                      const SizedBox(height: AppTheme.spaceMd),
+                      video,
+                    ],
+                  ),
           ),
         );
       },
     );
   }
 
-  Widget _buildContinueSection() {
+  Widget _buildContinueSection({required bool wide}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -377,29 +404,64 @@ class _HomeScreenState extends State<HomeScreen>
           ],
         ),
         const SizedBox(height: AppTheme.spaceMd),
-        SizedBox(
-          height: 140,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.zero,
-            itemCount: _projects.length,
-            separatorBuilder: (ctx, i) => const SizedBox(width: 10),
-            itemBuilder: (ctx, i) {
-              final p = _projects[i];
-              return _ProjectCard(
-                // 並びが変わっても、別のプロジェクトのサムネイルを
-                // 引き継がないようにする
-                key: ValueKey(p.id),
-                project: p,
-                onTap: () => _openEditor(p),
-                onDelete: () => _deleteProject(p),
-              );
-            },
+        // 狭い画面では横に送る1列、広い画面では幅いっぱいに折り返して並べる
+        if (wide)
+          Wrap(
+            spacing: _cardSpacing,
+            runSpacing: _cardSpacing,
+            children: [
+              for (final p in _projects)
+                SizedBox(
+                  height: _cardHeight,
+                  child: _buildCard(p, width: _wideCardWidth),
+                ),
+            ],
+          )
+        else
+          SizedBox(
+            height: _cardHeight,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.zero,
+              itemCount: _projects.length,
+              separatorBuilder: (ctx, i) => const SizedBox(width: _cardSpacing),
+              itemBuilder: (ctx, i) => _buildCard(_projects[i]),
+            ),
           ),
-        ),
       ],
     );
   }
+
+  static const double _cardHeight = 140;
+  static const double _cardWidth = 150;
+  static const double _cardSpacing = 10;
+
+  /// 広い画面で1列に並べる枚数を決めるための、カードの幅の目安
+  static const double _wideCardMinWidth = 180;
+
+  /// 広い画面で、列の右端に隙間が残らないカードの幅
+  double get _wideCardWidth {
+    final contentWidth = math.min(
+      _contentMaxWidth,
+      MediaQuery.sizeOf(context).width - AppTheme.spaceXl * 2,
+    );
+    final columns =
+        (contentWidth + _cardSpacing) ~/ (_wideCardMinWidth + _cardSpacing);
+    // 端数で最後の1枚が次の行へ落ちないよう切り捨てる
+    return ((contentWidth - _cardSpacing * (columns - 1)) / columns)
+        .floorToDouble();
+  }
+
+  Widget _buildCard(EditorProject project, {double width = _cardWidth}) =>
+      _ProjectCard(
+        width: width,
+        // 並びが変わっても、別のプロジェクトのサムネイルを
+        // 引き継がないようにする
+        key: ValueKey(project.id),
+        project: project,
+        onTap: () => _openEditor(project),
+        onDelete: () => _deleteProject(project),
+      );
 
   Widget _buildFooter() {
     return AnimatedBuilder(
@@ -480,12 +542,14 @@ class _HomeScreenState extends State<HomeScreen>
 }
 
 class _ProjectCard extends StatelessWidget {
+  final double width;
   final EditorProject project;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
   const _ProjectCard({
     super.key,
+    required this.width,
     required this.project,
     required this.onTap,
     required this.onDelete,
@@ -510,7 +574,7 @@ class _ProjectCard extends StatelessWidget {
       onTap: onTap,
       onLongPress: onDelete,
       child: Container(
-        width: 150,
+        width: width,
         decoration: BoxDecoration(
           color: AppTheme.bgSecondary,
           borderRadius: BorderRadius.circular(AppTheme.radiusMedium),

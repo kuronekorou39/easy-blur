@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../utils/theme.dart';
+import 'add_layer_tile.dart';
 
 /// 展開式レイヤーパネル
 /// - 選択状態と展開状態は完全に独立
@@ -80,6 +81,14 @@ class _LayerPanelState extends State<LayerPanel> {
   /// 「タイム」タブを表示中のレイヤーID（動画のみ。含まれなければ「形」タブ）
   final Set<String> _timeTabIds = {};
 
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(covariant LayerPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -105,71 +114,53 @@ class _LayerPanelState extends State<LayerPanel> {
     });
   }
 
+  /// 追加したレイヤーは一覧の末尾に入る。長い一覧でも見えるように送る。
+  /// 一覧の長さは見えている行からの推定で、送ると正確になるため、
+  /// 末尾に着くまで数コマ繰り返す
+  void _scrollToEnd({int attempts = 5}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final end = _scroll.position.maxScrollExtent;
+      if (_scroll.offset == end) return;
+      _scroll.jumpTo(end);
+      if (attempts > 1) _scrollToEnd(attempts: attempts - 1);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final bounded = constraints.maxHeight.isFinite;
-        return Column(
-          mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (bounded)
-              Expanded(
-                child: widget.layers.isEmpty
-                    ? _buildEmptyState()
-                    : _buildLayerList(bounded: true),
-              )
-            else
-              widget.layers.isEmpty
-                  ? SizedBox(height: 160, child: _buildEmptyState())
-                  : _buildLayerList(bounded: false),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: AppTheme.bgTertiary,
-              borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
-            ),
-            child: Icon(
-              Icons.layers_outlined,
-              size: 32,
-              color: AppTheme.textMuted.withValues(alpha: 0.5),
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 一覧は中身の高さだけ使うので、追加ボタンは末尾のすぐ下に付く。
+        // 一覧があふれるときはパネルの下端にとどまり、いつでも押せる
+        if (widget.layers.isNotEmpty) Flexible(child: _buildLayerList()),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTheme.spaceSm,
+            4,
+            AppTheme.spaceSm,
+            AppTheme.spaceMd,
           ),
-          const SizedBox(height: AppTheme.spaceLg),
-          Text('レイヤーがありません', style: AppTheme.textBodyStrong),
-          const SizedBox(height: 4),
-          Text('右上の「追加」ボタンからモザイクを作成', style: AppTheme.textCaption),
-        ],
-      ),
+          child: AddLayerTile(
+            onTap: () {
+              widget.onAdd();
+              _scrollToEnd();
+            },
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _buildLayerList({required bool bounded}) {
+  Widget _buildLayerList() {
     return Theme(
       data: ThemeData.dark().copyWith(canvasColor: Colors.transparent),
       child: ReorderableListView.builder(
-        padding: const EdgeInsets.fromLTRB(
-          AppTheme.spaceSm,
-          0,
-          AppTheme.spaceSm,
-          AppTheme.spaceLg,
-        ),
+        scrollController: _scroll,
+        padding: const EdgeInsets.symmetric(horizontal: AppTheme.spaceSm),
         buildDefaultDragHandles: false,
-        shrinkWrap: !bounded,
-        physics: bounded ? null : const ClampingScrollPhysics(),
+        shrinkWrap: true,
         itemCount: widget.layers.length,
         onReorderItem: widget.onReorder,
         proxyDecorator: (child, index, animation) {

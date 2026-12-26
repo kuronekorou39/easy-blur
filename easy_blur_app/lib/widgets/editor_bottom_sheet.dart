@@ -1,78 +1,36 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import '../models/models.dart';
+import '../utils/editor_layout.dart';
 import '../utils/theme.dart';
-import 'layer_panel.dart';
 import 'layer_side_panel.dart';
 
-/// シングルパネル型ボトムシート
-/// 各レイヤーが展開式プロパティを持つため、タブ構造は不要。
+/// レイヤー一覧を画面の下に出すシート
 /// - 折りたたみ時: ヘッダー（レイヤー数、追加ボタン）のみ
-/// - 展開時: レイヤーリスト表示
+/// - 展開時: レイヤーリスト表示（追加はリスト末尾のボタンで行う）
 class EditorBottomSheet extends StatefulWidget {
-  final MosaicLayer? selectedLayer;
-  final List<MosaicLayer> layers;
-  final int selectedIndex;
-  final ValueChanged<MosaicType> onTypeChanged;
-  final ValueChanged<MosaicShape> onShapeChanged;
-  final ValueChanged<bool> onInvertedChanged;
-  final ValueChanged<int> onFillColorChanged;
-  final ValueChanged<double> onIntensityChanged;
-  final ValueChanged<double> onRotationChanged;
-  final ValueChanged<double> onBarAngleChanged;
-  final ValueChanged<int> onSelectLayer;
-  final VoidCallback onAddLayer;
-  final ValueChanged<int> onDeleteLayer;
-  final ValueChanged<int> onToggleVisibility;
-  final ValueChanged<int> onToggleLocked;
-  final void Function(int oldIndex, int newIndex) onReorderLayers;
-
-  // 動画専用: 時間範囲編集
-  final bool showTimeRange;
-  final Duration? currentTime;
-  final Duration? totalDuration;
-  final ValueChanged<int>? onSetStart;
-  final ValueChanged<int>? onSetEnd;
-  final ValueChanged<Duration>? onSeekTo;
-  final ValueChanged<int>? onClearMotionAfter;
-  final ValueChanged<int>? onClearMotion;
+  final int layerCount;
+  final VoidCallback onAdd;
 
   /// 顔の自動検出（対応していない場合は null でボタンを出さない）
   final VoidCallback? onDetectFaces;
 
-  /// 動きの軌跡をキャンバスに表示するか
-  final bool showPath;
-  final ValueChanged<bool>? onShowPathChanged;
+  /// 開いているときの高さ（画面下端の余白を除く）
+  final double openHeight;
+
+  /// 開いたまま固定するか（タブレット）。false なら開閉できるシート
+  final bool docked;
+
+  /// レイヤー一覧（LayerPanel）
+  final Widget child;
 
   const EditorBottomSheet({
     super.key,
-    required this.selectedLayer,
-    required this.layers,
-    required this.selectedIndex,
-    required this.onTypeChanged,
-    required this.onShapeChanged,
-    required this.onInvertedChanged,
-    required this.onFillColorChanged,
-    required this.onIntensityChanged,
-    required this.onRotationChanged,
-    required this.onBarAngleChanged,
-    required this.onSelectLayer,
-    required this.onAddLayer,
-    required this.onDeleteLayer,
-    required this.onToggleVisibility,
-    required this.onToggleLocked,
-    required this.onReorderLayers,
-    this.showTimeRange = false,
-    this.currentTime,
-    this.totalDuration,
-    this.onSetStart,
-    this.onSetEnd,
-    this.onSeekTo,
-    this.onClearMotionAfter,
-    this.onClearMotion,
+    required this.layerCount,
+    required this.onAdd,
     this.onDetectFaces,
-    this.showPath = false,
-    this.onShowPathChanged,
+    required this.openHeight,
+    this.docked = false,
+    required this.child,
   });
 
   @override
@@ -100,6 +58,18 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
     super.dispose();
   }
 
+  bool get _docked => widget.docked;
+
+  /// 横に広い画面で、一覧が間延びしないようにする
+  Widget _limitWidth(Widget child) => Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints:
+              const BoxConstraints(maxWidth: EditorLayout.contentMaxWidth),
+          child: child,
+        ),
+      );
+
   void _toggleExpand() {
     setState(() {
       _expanded = !_expanded;
@@ -114,16 +84,16 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).padding.bottom;
-    final screenH = MediaQuery.of(context).size.height;
-
     final collapsedHeight = 68.0 + bottomInset;
-    final expandedHeight = (screenH * 0.58).clamp(380.0, 620.0);
+    final expandedHeight = widget.openHeight + bottomInset;
 
     return AnimatedBuilder(
       animation: _expandCtrl,
       builder: (context, _) {
         final t = Curves.easeOutCubic.transform(_expandCtrl.value);
-        final height = collapsedHeight + (expandedHeight - collapsedHeight) * t;
+        final height = _docked
+            ? expandedHeight
+            : collapsedHeight + (expandedHeight - collapsedHeight) * t;
         return SizedBox(
           height: height,
           child: ClipRRect(
@@ -154,36 +124,28 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
                 ),
                 child: Column(
                   children: [
-                    _buildHandle(),
-                    _buildHeader(),
-                    if (_expanded)
+                    if (_docked)
+                      const SizedBox(height: AppTheme.spaceMd)
+                    else
+                      _buildHandle(),
+                    _limitWidth(_buildHeader()),
+                    if (_docked || _expanded)
                       Expanded(
-                        child: LayerPanel(
-                          layers: widget.layers,
-                          selectedIndex: widget.selectedIndex,
-                          onSelect: widget.onSelectLayer,
-                          onAdd: widget.onAddLayer,
-                          onDelete: widget.onDeleteLayer,
-                          onToggleVisibility: widget.onToggleVisibility,
-                          onToggleLocked: widget.onToggleLocked,
-                          onReorder: widget.onReorderLayers,
-                          onTypeChanged: widget.onTypeChanged,
-                          onShapeChanged: widget.onShapeChanged,
-                          onInvertedChanged: widget.onInvertedChanged,
-                          onFillColorChanged: widget.onFillColorChanged,
-                          onIntensityChanged: widget.onIntensityChanged,
-                          onRotationChanged: widget.onRotationChanged,
-                          onBarAngleChanged: widget.onBarAngleChanged,
-                          showTimeRange: widget.showTimeRange,
-                          currentTime: widget.currentTime,
-                          totalDuration: widget.totalDuration,
-                          onSetStart: widget.onSetStart,
-                          onSetEnd: widget.onSetEnd,
-                          onSeekTo: widget.onSeekTo,
-                          onClearMotionAfter: widget.onClearMotionAfter,
-                          onClearMotion: widget.onClearMotion,
-                          showPath: widget.showPath,
-                          onShowPathChanged: widget.onShowPathChanged,
+                        // 開閉の途中でも開ききったときの高さで組み、
+                        // はみ出す分は隠す
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final contentHeight =
+                                constraints.maxHeight + expandedHeight - height;
+                            return ClipRect(
+                              child: OverflowBox(
+                                alignment: Alignment.topCenter,
+                                minHeight: contentHeight,
+                                maxHeight: contentHeight,
+                                child: _limitWidth(widget.child),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     SizedBox(height: bottomInset > 0 ? bottomInset : 0),
@@ -234,72 +196,77 @@ class _EditorBottomSheetState extends State<EditorBottomSheet>
         AppTheme.spaceSm,
         AppTheme.spaceSm,
       ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.layers_rounded,
-            size: 16,
-            color: widget.layers.isEmpty
-                ? AppTheme.textMuted
-                : AppTheme.accentBright,
-          ),
-          const SizedBox(width: 6),
-          if (widget.layers.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppTheme.bgHover,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                '${widget.layers.length}',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppTheme.textSecondary,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
-                ),
-              ),
+      child: SizedBox(
+        // 開閉でボタンが入れ替わっても高さを変えない
+        height: 36,
+        child: Row(
+          children: [
+            Icon(
+              Icons.layers_rounded,
+              size: 16,
+              color: widget.layerCount == 0
+                  ? AppTheme.textMuted
+                  : AppTheme.accentBright,
             ),
-          const Spacer(),
-          if (widget.layers.isNotEmpty)
-            GestureDetector(
-              onTap: _toggleExpand,
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: AppTheme.bgHover.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_expanded ? '閉じる' : '開く', style: AppTheme.textCaption),
-                    const SizedBox(width: 4),
-                    AnimatedRotation(
-                      duration: AppTheme.animFast,
-                      turns: _expanded ? 0.5 : 0.0,
-                      child: Icon(
-                        Icons.keyboard_arrow_up_rounded,
-                        size: 16,
-                        color: AppTheme.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(width: 6),
-          if (widget.onDetectFaces != null) ...[
-            DetectFacesButton(onTap: widget.onDetectFaces!),
             const SizedBox(width: 6),
+            if (widget.layerCount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.bgHover,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${widget.layerCount}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppTheme.textSecondary,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+            const Spacer(),
+            if (!_docked && (_expanded || widget.layerCount > 0))
+              GestureDetector(
+                onTap: _toggleExpand,
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.bgHover.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_expanded ? '閉じる' : '開く', style: AppTheme.textCaption),
+                      const SizedBox(width: 4),
+                      AnimatedRotation(
+                        duration: AppTheme.animFast,
+                        turns: _expanded ? 0.5 : 0.0,
+                        child: Icon(
+                          Icons.keyboard_arrow_up_rounded,
+                          size: 16,
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(width: 6),
+            if (widget.onDetectFaces != null) ...[
+              DetectFacesButton(onTap: widget.onDetectFaces!),
+              const SizedBox(width: 6),
+            ],
+            // リストが見えないときだけ、ここから追加できるようにする
+            if (!_docked && !_expanded) _AddButton(onTap: widget.onAdd),
           ],
-          _AddButton(onTap: widget.onAddLayer),
-        ],
+        ),
       ),
     );
   }

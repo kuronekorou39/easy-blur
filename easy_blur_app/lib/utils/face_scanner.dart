@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'face_track_builder.dart';
@@ -55,7 +55,8 @@ class FaceScanner {
   static bool _listenerRegistered = false;
 
   /// 顔検出に対応しているプラットフォームか
-  static bool get isSupported => Platform.isAndroid;
+  static bool get isSupported =>
+      defaultTargetPlatform == TargetPlatform.android;
 
   static void _registerListener() {
     if (_listenerRegistered) return;
