@@ -37,6 +37,9 @@ jobs:
       - name: Build
         run: |
           cd ../../ios/Runner
+          # Mac 用のビルドでは、古い iOS で使えない機能の混入に気づけない
+          xcrun -sdk iphoneos swiftc -typecheck -suppress-warnings -target arm64-apple-ios13.0 \
+            MosaicLayerParams.swift MosaicRenderer.swift VideoMosaicProcessor.swift
           swiftc -O -o "$RUNNER_TEMP/check" \
             MosaicLayerParams.swift MosaicRenderer.swift VideoMosaicProcessor.swift \
             ../../tool/ios_video_check/main.swift

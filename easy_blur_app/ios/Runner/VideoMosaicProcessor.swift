@@ -375,7 +375,8 @@ private final class HDRConverter {
   /// 元の動画の明るさの決まり（AVVideoTransferFunctionKey の値）
   let transferFunction: String
 
-  private let session: VTPixelTransferSession
+  /// 変換して [converted] に入れる処理（iOS 16 からの型を、宣言に出さないため関数で持つ）
+  private let transfer: (CVPixelBuffer) -> OSStatus
   private let converted: CVPixelBuffer
 
   /// [track] が HDR でなければ nil。変換が無い iOS 15 以前でも nil にし、元の値のまま扱う
@@ -406,14 +407,13 @@ private final class HDRConverter {
       VTSessionSetProperty(session, key: key, value: value)
     }
     self.transferFunction = transferFunction
-    self.session = session
+    transfer = { VTPixelTransferSessionTransferImage(session, from: $0, to: buffer) }
     converted = buffer
   }
 
   /// 返すコマは使い回すので、次に呼ぶまでに使い終えること
   func convert(_ source: CVPixelBuffer) throws -> CVPixelBuffer {
-    guard #available(iOS 16.0, *) else { return source }
-    let status = VTPixelTransferSessionTransferImage(session, from: source, to: converted)
+    let status = transfer(source)
     guard status == noErr else {
       throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
     }
