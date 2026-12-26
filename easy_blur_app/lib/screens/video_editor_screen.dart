@@ -4,13 +4,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:gal/gal.dart';
 import 'package:video_player/video_player.dart';
 import '../models/models.dart';
 import '../utils/editor_layout.dart';
 import '../utils/editor_settings.dart';
 import '../utils/face_scanner.dart';
 import '../utils/face_track_builder.dart';
+import '../utils/gallery_saver.dart';
 import '../utils/landscape_layout.dart';
 import '../utils/project_history.dart';
 import '../utils/project_storage.dart';
@@ -1330,8 +1330,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _saveProgress = 0.0;
     });
 
+    String? outPath;
     try {
-      final outPath = await VideoExporter.export(
+      await GallerySaver.ensureAccess();
+      outPath = await VideoExporter.export(
         project: _project,
         videoSize: _videoSize,
         rotationDegrees: _rotationDegrees,
@@ -1340,36 +1342,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         },
       );
 
-      // ギャラリーへ保存
-      final hasAccess = await Gal.hasAccess(toAlbum: true);
-      if (!hasAccess) {
-        final granted = await Gal.requestAccess(toAlbum: true);
-        if (!granted) {
-          throw const VideoExportException('写真へのアクセスが許可されていません');
-        }
-      }
-      await Gal.putVideo(outPath, album: 'Easy Blur');
-
-      // 一時ファイル削除
-      try {
-        await File(outPath).delete();
-      } catch (_) {}
+      final savedTo = await GallerySaver.saveVideo(outPath);
 
       if (mounted) {
         _showSnack(
           icon: Icons.check_circle_rounded,
           message: '動画を保存しました',
-          detail: '写真アプリの「Easy Blur」アルバム',
+          detail: savedTo,
           color: AppTheme.success,
-        );
-      }
-    } on GalException catch (e) {
-      if (mounted) {
-        _showSnack(
-          icon: Icons.error_outline_rounded,
-          message: '保存に失敗しました',
-          detail: e.type.message,
-          color: AppTheme.danger,
         );
       }
     } catch (e) {
@@ -1382,6 +1362,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         );
       }
     } finally {
+      // 写真アプリには複製が入るので、書き出したファイルは消す
+      if (outPath != null) File(outPath).delete().ignore();
       if (mounted) {
         setState(() {
           _saving = false;

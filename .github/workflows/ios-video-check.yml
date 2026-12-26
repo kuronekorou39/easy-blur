@@ -93,7 +93,6 @@ jobs:
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install "$DEVICE" build/ios/iphonesimulator/Runner.app
           xcrun simctl privacy "$DEVICE" grant photos com.easyblur.easyBlurApp
-          xcrun simctl privacy "$DEVICE" grant photos-add com.easyblur.easyBlurApp
       - name: Run app
         run: |
           (

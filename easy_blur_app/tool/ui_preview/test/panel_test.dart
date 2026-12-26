@@ -207,6 +207,17 @@ void main() {
             : native.future,
       );
 
+      // 保存を始める前に、写真アプリへの許可を確かめる
+      const gallery = MethodChannel('gal');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        gallery,
+        (_) => Future.value(true),
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(gallery, null),
+      );
+
       await tester.tap(find.byType(DetectFacesButton));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));

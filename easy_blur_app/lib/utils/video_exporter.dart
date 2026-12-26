@@ -78,6 +78,8 @@ class VideoExporter {
       return result;
     } on PlatformException catch (e) {
       debugPrint('動画の書き出しに失敗: $e');
+      // 途中まで書いたファイルを残さない
+      if (await outFile.exists()) await outFile.delete();
       throw VideoExportException(e.message ?? '原因を特定できませんでした');
     } finally {
       await sub?.cancel();

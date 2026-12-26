@@ -3,12 +3,12 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:gal/gal.dart';
 import 'package:path/path.dart' as p;
 import '../models/models.dart';
 import '../painters/mosaic_painter.dart';
 import '../utils/editor_layout.dart';
 import '../utils/editor_settings.dart';
+import '../utils/gallery_saver.dart';
 import '../utils/landscape_layout.dart';
 import '../utils/project_history.dart';
 import '../utils/project_storage.dart';
@@ -469,23 +469,14 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
       img.dispose();
       if (byteData == null) throw Exception('PNGエンコード失敗');
 
-      // 2. ギャラリーへの書き込み権限を確認
-      final hasAccess = await Gal.hasAccess(toAlbum: true);
-      if (!hasAccess) {
-        final granted = await Gal.requestAccess(toAlbum: true);
-        if (!granted) {
-          throw Exception('ギャラリーへのアクセスが許可されていません');
-        }
-      }
-
-      // 3. ギャラリーへ保存（Android: 写真アプリ / iOS: 写真Appの"Easy Blur"アルバム）
+      // 2. 写真アプリへ保存
+      await GallerySaver.ensureAccess();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final originalName = p.basenameWithoutExtension(_project.mediaPath);
       final filename = '${originalName}_mosaic_$timestamp';
 
-      await Gal.putImageBytes(
+      final savedTo = await GallerySaver.saveImage(
         byteData.buffer.asUint8List(),
-        album: 'Easy Blur',
         name: filename,
       );
 
@@ -493,17 +484,8 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
         _showSnack(
           icon: Icons.check_circle_rounded,
           message: '保存しました',
-          detail: '写真アプリの「Easy Blur」アルバム',
+          detail: savedTo,
           color: AppTheme.success,
-        );
-      }
-    } on GalException catch (e) {
-      if (mounted) {
-        _showSnack(
-          icon: Icons.error_outline_rounded,
-          message: '保存に失敗しました',
-          detail: e.type.message,
-          color: AppTheme.danger,
         );
       }
     } catch (e) {
@@ -546,7 +528,7 @@ class _ImageEditorScreenState extends State<ImageEditorScreen> {
                       const SizedBox(height: 2),
                       Text(
                         detail,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: AppTheme.textCaption,
                       ),
