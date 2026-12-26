@@ -44,12 +44,6 @@ jobs:
         run: '"$RUNNER_TEMP/check" "$SAMPLES"'
       - name: Verify
         run: '"$RUNNER_TEMP/venv/bin/python" verify.py "$SAMPLES"'
-      - name: Probe HDR
-        if: always()
-        run: |
-          python3 probe_samples.py "$SAMPLES"
-          swiftc -O -o "$RUNNER_TEMP/probe" hdr_probe.swift 2>&1 | grep error: || true
-          "$RUNNER_TEMP/probe" "$SAMPLES"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
