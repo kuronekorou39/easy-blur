@@ -1,0 +1,45 @@
+name: ui_preview
+description: Easy Blur の画面をブラウザーで確認するための開発用アプリ
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
+  easy_blur_app:
+    path: ../..
+  file: ^7.0.1
+  file_picker: 8.3.7
+  image_picker_platform_interface: ^2.11.1
+  package_info_plus: ^9.0.1
+  path: ^1.9.0
+  path_provider_platform_interface: ^2.1.2
+  video_player: ^2.8.0
+  video_player_platform_interface: ^6.6.0
+  web: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # アプリは書体を指定していないので、各プラットフォームの既定の書体名に
+    # 日本語を含む書体を割り当てる（build.py が必要な文字だけ切り出して作る）
+    - family: Roboto
+      fonts: &fonts
+        - asset: fonts/jp-400.ttf
+        - asset: fonts/jp-700.ttf
+          weight: 700
+        - asset: fonts/jp-900.ttf
+          weight: 900
+    - family: CupertinoSystemText
+      fonts: *fonts
+    - family: CupertinoSystemDisplay
+      fonts: *fonts

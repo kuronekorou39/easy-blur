@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Easy Blur 画面の確認</title>
+<style>
+  :root { color-scheme: dark; --bg:#101116; --side:#17181f; --line:#2b2d38; --text:#e9e9ee; --sub:#9a9cab; --on:#3a3d86; --on-line:#7c80e8; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.5 "Yu Gothic UI", "Hiragino Sans", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  body.shell { display: grid; grid-template-columns: 252px 1fr; overflow: hidden; }
+  aside { background: var(--side); border-right: 1px solid var(--line); padding: 16px 14px; overflow-y: auto; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  h2 { font-size: 12px; font-weight: 600; color: var(--sub); margin: 20px 0 6px; }
+  p { margin: 0; color: var(--sub); font-size: 12px; }
+  .list { display: grid; gap: 4px; }
+  button { font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; text-align: left; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+  button small { color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+  button:hover { background: #22242e; }
+  button[aria-pressed=true] { background: var(--on); border-color: var(--on-line); }
+  button[aria-pressed=true] small { color: #cfd0f5; }
+  :focus-visible { outline: 2px solid var(--on-line); outline-offset: 1px; }
+  .size { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  input { width: 72px; font: inherit; color: inherit; background: #0d0e12; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-variant-numeric: tabular-nums; }
+  .size button { border-color: var(--line); margin-left: auto; }
+  main { position: relative; display: grid; place-items: center; overflow: hidden; }
+  #frame { position: absolute; background: #000; border-radius: 22px; box-shadow: 0 0 0 8px #000, 0 0 0 9px #3b3d49, 0 18px 50px #0009; overflow: hidden; transform-origin: 0 0; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #label { position: absolute; bottom: 10px; color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 760px) { body.shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } aside { border: 0; border-bottom: 1px solid var(--line); max-height: 40vh; } }
+</style>
+</head>
+<body>
+<template id="shell">
+  <aside>
+    <h1>Easy Blur 画面の確認</h1>
+    <p>アプリの画面をそのまま動かしています。映像・顔検出・保存は見本の動きで、書体も実機とは異なります。</p>
+    <h2>端末</h2><div class="list" id="devices"></div>
+    <div class="size">
+      <input id="w" type="number" min="280" max="2000" aria-label="幅"> ×
+      <input id="h" type="number" min="400" max="2000" aria-label="高さ">
+      <button id="rotate" type="button">回転</button>
+    </div>
+    <h2>開く画面</h2><div class="list" id="screens"></div>
+  </aside>
+  <main><div id="frame"><iframe title="アプリの画面"></iframe></div><div id="label"></div></main>
+</template>
+<script>
+/*__FILES__*/
+</script>
+<script>
+const query = new URLSearchParams(location.search);
+
+async function unpack(name) {
+  const bytes = Uint8Array.from(atob(FILES[name]), c => c.charCodeAt(0));
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+async function runScript(name) {
+  const script = document.createElement('script');
+  script.textContent = new TextDecoder().decode(await unpack(name));
+  document.body.append(script);
+}
+
+// 外側から ?app 付きで読み込まれたとき: アプリ本体を起動する
+async function bootApp() {
+  // Flutter はブラウザーの申告から Android / iOS を判断する
+  const platform = query.get('platform') === 'ios' ? 'iPad' : 'preview';
+  Object.defineProperty(navigator, 'platform', { get: () => platform });
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const url = decodeURIComponent(String(input.url ?? input));
+    const name = Object.keys(FILES).find(k => url.endsWith(k));
+    return name ? new Response(await unpack(name)) : realFetch(input, init);
+  };
+  await runScript('canvaskit.js');
+  const wasm = await unpack('canvaskit.wasm');
+  window.flutterCanvasKit = await CanvasKitInit({
+    instantiateWasm(imports, done) {
+      WebAssembly.instantiate(wasm, imports).then(r => done(r.instance, r.module));
+      return {};
+    },
+  });
+  window._flutter = { loader: { didCreateEngineInitializer: async initializer => {
+    const runner = await initializer.initializeEngine({ renderer: 'canvaskit' });
+    await runner.runApp();
+  } } };
+  await runScript('main.dart.js');
+}
+
+function startShell() {
+  document.body.className = 'shell';
+  document.body.append(document.getElementById('shell').content);
+  const $ = id => document.getElementById(id);
+  // [名前, 幅, 高さ, 上の余白, 下の余白, 種類]
+  const devices = [
+    ['iPhone SE', 375, 667, 20, 0, 'ios'],
+    ['iPhone 12', 390, 844, 47, 34, 'ios'],
+    ['Pixel 9a', 412, 923, 48, 24, 'android'],
+    ['iPad mini', 744, 1133, 24, 20, 'ios'],
+    ['iPad 11 インチ', 834, 1194, 24, 20, 'ios'],
+    ['iPad 13 インチ', 1024, 1366, 24, 20, 'ios'],
+    ['iPad 画面分割（半分）', 590, 834, 24, 20, 'ios'],
+    ['Android タブレット', 800, 1280, 24, 24, 'android'],
+  ];
+  const screens = [
+    ['', 'ホーム', ''], ['portrait', '縦の動画', '1080×1920'], ['landscape', '横の動画', '1920×1080'],
+    ['image', '横の写真', '1600×1200'], ['image_tall', '縦の写真', '1200×1600'],
+    ['many', 'レイヤーが多い動画', '60 件'], ['long', '10 時間の動画', '10:00:00'],
+    ['tall', '極端に縦長の動画', '400×4000'], ['wide', '極端に横長の動画', '4000×400'],
+  ];
+  const state = { device: +(query.get('device') ?? 4), w: 0, h: 0, screen: query.get('screen') ?? '', platform: '' };
+  const frame = $('frame'), iframe = frame.firstElementChild;
+  const send = message => iframe.contentWindow.postMessage(JSON.stringify(message), '*');
+  const insets = () => { const [, , , top, bottom] = devices[state.device]; send({ type: 'insets', top, bottom }); };
+
+  function layout() {
+    const stage = frame.parentElement.getBoundingClientRect();
+    const scale = Math.min(1, (stage.width - 60) / state.w, (stage.height - 80) / state.h);
+    Object.assign(frame.style, {
+      width: state.w + 'px', height: state.h + 'px', transform: `scale(${scale})`,
+      left: (stage.width - state.w * scale) / 2 + 'px', top: (stage.height - 24 - state.h * scale) / 2 + 'px',
+    });
+    $('w').value = state.w; $('h').value = state.h;
+    $('label').textContent = `${state.w}×${state.h}　表示 ${Math.round(scale * 100)}%`;
+  }
+  function mark() {
+    document.querySelectorAll('#devices button').forEach((b, i) => b.setAttribute('aria-pressed', i === state.device));
+    document.querySelectorAll('#screens button').forEach((b, i) => b.setAttribute('aria-pressed', screens[i][0] === state.screen));
+  }
+  function pickDevice(i) {
+    state.device = i;
+    [, state.w, state.h] = devices[i];
+    layout(); mark();
+    const platform = devices[i][5];
+    if (platform !== state.platform) {
+      state.platform = platform;
+      iframe.src = `${location.pathname}?app&platform=${platform}`;
+    } else insets();
+  }
+  function pickScreen(id) { state.screen = id; mark(); send({ type: 'open', id }); }
+  function add(list, name, detail, onClick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.append(name, Object.assign(document.createElement('small'), { textContent: detail }));
+    b.onclick = onClick;
+    list.append(b);
+  }
+  devices.forEach((d, i) => add($('devices'), d[0], `${d[1]}×${d[2]}`, () => pickDevice(i)));
+  screens.forEach(s => add($('screens'), s[1], s[2], () => pickScreen(s[0])));
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, +v || min));
+  $('w').onchange = () => { state.w = clamp($('w').value, 280, 2000); layout(); };
+  $('h').onchange = () => { state.h = clamp($('h').value, 400, 2000); layout(); };
+  $('rotate').onclick = () => { [state.w, state.h] = [state.h, state.w]; layout(); };
+  addEventListener('resize', layout);
+  addEventListener('message', e => {
+    if (e.source !== iframe.contentWindow || e.data !== 'ready') return;
+    insets();
+    if (state.screen) send({ type: 'open', id: state.screen });
+    document.body.dataset.ready = '1';
+  });
+  pickDevice(state.device);
+  if (query.has('rotate')) $('rotate').click();
+}
+
+query.has('app') ? bootApp() : startShell();
+</script>
+</body>
+</html>
