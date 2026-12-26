@@ -2,6 +2,7 @@
 import AVFoundation
 import CoreImage
 import Foundation
+import VideoToolbox
 
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
 let context = CIContext(options: [.cacheIntermediates: false])
@@ -67,6 +68,26 @@ for name in ["probe_hlg.mp4", "probe_pq.mp4", "probe_sdr.mp4"] {
     print("トラック(10bit)→CI     ", rendered(CIImage(cvPixelBuffer: b)), attachments(b))
     print("トラック(10bit)→CI変換 ", rendered(CIImage(cvPixelBuffer: b, options: [.toneMapHDRtoSDR: true])))
   }
+  if let b = firstTrackFrame(asset, [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange]) {
+    var s: VTPixelTransferSession?
+    VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &s)
+    let codes = [
+      VTSessionSetProperty(s!, key: kVTPixelTransferPropertyKey_DestinationColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2),
+      VTSessionSetProperty(s!, key: kVTPixelTransferPropertyKey_DestinationTransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2),
+      VTSessionSetProperty(s!, key: kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2),
+    ]
+    let d = bgra(CVPixelBufferGetWidth(b), CVPixelBufferGetHeight(b))
+    let r = VTPixelTransferSessionTransferImage(s!, from: b, to: d)
+    print("VT変換                 ", values(d), codes, r, attachments(d))
+  }
+  if let b = firstTrackFrame(asset, [
+    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+    AVVideoColorPropertiesKey: [
+      AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+      AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+      AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+    ],
+  ]) { print("トラック(709指定,BGRA) ", values(b), attachments(b)) }
   let g = AVAssetImageGenerator(asset: asset)
   if let i = try? g.copyCGImage(at: .zero, actualTime: nil) { print("画像取得(既定)         ", rendered(CIImage(cgImage: i)), i.colorSpace?.name as String? ?? "-") }
   g.dynamicRangePolicy = .forceSDR

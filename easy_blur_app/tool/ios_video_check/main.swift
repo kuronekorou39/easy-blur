@@ -10,6 +10,19 @@ struct Case: Decodable {
   let width: Int
   let height: Int
   let layers: String
+  let reference: String?
+}
+
+/// 比べるための、iOS 標準の書き出し
+func exportReference(_ input: URL, _ output: URL) {
+  let session = AVAssetExportSession(
+    asset: AVURLAsset(url: input), presetName: AVAssetExportPresetHighestQuality)!
+  session.outputURL = output
+  session.outputFileType = .mp4
+  let done = DispatchSemaphore(value: 0)
+  session.exportAsynchronously { done.signal() }
+  done.wait()
+  if let error = session.error { print("標準の書き出しに失敗", error) }
 }
 
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -18,6 +31,10 @@ let cases = try JSONDecoder().decode(
 
 var results: [String: [String: Any]] = [:]
 for item in cases {
+  if let reference = item.reference {
+    exportReference(
+      folder.appendingPathComponent(item.input), folder.appendingPathComponent(reference))
+  }
   let started = Date()
   var progress: [Double] = []
   var result: [String: Any] = [:]

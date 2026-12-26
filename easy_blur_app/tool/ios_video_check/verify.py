@@ -115,6 +115,13 @@ def check(folder, case, result):
         difference = np.abs(old - new).mean()
         notes.append(f"差 {difference:.2f}")
         expect(difference < 2.5, f"色が平均 {difference:.1f} 変わった")
+    if case["reference"]:
+        wanted = frames(folder / case["reference"], w, h, "bt709")
+        rows = slice(h - 8, h)
+        for x in range(32, w, 64):
+            a, b = (np.median(f[5, rows, x - 8:x + 8], axis=(0, 1)).astype(int) for f in (wanted, new))
+            notes.append(f"{'/'.join(map(str, a))}→{'/'.join(map(str, b))}")
+            expect(np.abs(a - b).max() <= 8, f"標準の書き出しと色が違う {a} {b}")
     if case["box"]:
         worst = 0
         for image, time in zip(red, after):
@@ -134,14 +141,9 @@ def check(folder, case, result):
         for shift in range(-6, 7):
             margin |= np.roll(red, shift, axis=1) | np.roll(red, shift, axis=2)
         margin |= np.roll(margin, 6, axis=1) | np.roll(margin, -6, axis=1)
-        if case.get("gray"):
-            levels = [int(np.median(new[0, h - 8:, i * 64 + 24:i * 64 + 40])) for i in range(10)]
-            notes.append(f"明るさ {levels}")
-            expect(levels == sorted(levels) and levels[0] < 8, f"明るさの並び {levels}")
-        else:
-            difference = np.abs(old - new).mean(axis=3)[~margin].mean()
-            notes.append(f"差 {difference:.2f}")
-            expect(difference < 2.5, f"塗っていない所の色が平均 {difference:.1f} 変わった")
+        difference = np.abs(old - new).mean(axis=3)[~margin].mean()
+        notes.append(f"差 {difference:.2f}")
+        expect(difference < 2.5, f"塗っていない所の色が平均 {difference:.1f} 変わった")
     return name, problems, notes
 
 

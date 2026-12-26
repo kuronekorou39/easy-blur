@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+import VideoToolbox
 
 enum VideoMosaicError: LocalizedError {
   case noVideoTrack
@@ -25,7 +26,7 @@ enum VideoMosaicError: LocalizedError {
 
 /// 動画にモザイクを焼き込んで書き出す。Android の VideoMosaicProcessor.kt に当たる。
 ///
-/// 1. AVAssetReader が、向きを直して標準の色（BT.709）にそろえたコマを順に出す
+/// 1. AVAssetReader が、向きを直したコマを順に出す。HDR なら標準の色（BT.709）に変換する
 /// 2. MosaicRenderer がモザイクを重ねる
 /// 3. AVAssetWriter が H.264 の mp4 にする
 /// 4. 音声は AAC ならそのまま写し、それ以外は AAC に変換する
@@ -104,7 +105,9 @@ final class VideoMosaicProcessor {
     let reader = try AVAssetReader(asset: asset)
     let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
 
-    let videoOutput = Self.videoOutput(videoTrack, asset: asset, width: width, height: height)
+    let hdr = HDRConverter(track: videoTrack, width: width, height: height)
+    let videoOutput = Self.videoOutput(
+      videoTrack, asset: asset, width: width, height: height, hdr: hdr)
     guard reader.canAdd(videoOutput) else { throw VideoMosaicError.unsupportedVideo }
     reader.add(videoOutput)
 
@@ -154,7 +157,8 @@ final class VideoMosaicProcessor {
               videoDone = true
               return
             }
-            guard let source = CMSampleBufferGetImageBuffer(sample) else { return }
+            guard var source = CMSampleBufferGetImageBuffer(sample) else { return }
+            if let hdr = hdr { source = try hdr.convert(source) }
             let time = CMSampleBufferGetPresentationTimeStamp(sample)
             let target = try Self.makeBuffer(adaptor)
             try renderer.render(
@@ -219,10 +223,11 @@ final class VideoMosaicProcessor {
     return max(2, (Int(value.rounded()) + 1) / 2 * 2)
   }
 
-  /// 表示の向きに直し、色を BT.709 にそろえたコマを出す読み取り口。
-  /// コマの時刻は元の動画のまま（間隔が一定でない動画でも増減しない）
+  /// 表示の向きに直したコマを出す読み取り口。
+  /// コマの時刻は元の動画のまま（間隔が一定でない動画でも増減しない）。
+  /// 色は BT.709 にそろえるが、HDR だけは変換されないので元のまま出し、[hdr] に任せる
   private static func videoOutput(
-    _ track: AVAssetTrack, asset: AVAsset, width: Int, height: Int
+    _ track: AVAssetTrack, asset: AVAsset, width: Int, height: Int, hdr: HDRConverter?
   ) -> AVAssetReaderVideoCompositionOutput {
     let displayed = CGRect(origin: .zero, size: track.naturalSize)
       .applying(track.preferredTransform)
@@ -244,14 +249,18 @@ final class VideoMosaicProcessor {
       seconds: 1 / frameRate(of: track), preferredTimescale: 60000)
     composition.sourceTrackIDForFrameTiming = track.trackID
     composition.instructions = [instruction]
-    composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-    composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-    composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+    composition.colorPrimaries =
+      hdr == nil ? AVVideoColorPrimaries_ITU_R_709_2 : AVVideoColorPrimaries_ITU_R_2020
+    composition.colorTransferFunction =
+      hdr?.transferFunction ?? AVVideoTransferFunction_ITU_R_709_2
+    composition.colorYCbCrMatrix =
+      hdr == nil ? AVVideoYCbCrMatrix_ITU_R_709_2 : AVVideoYCbCrMatrix_ITU_R_2020
 
     let output = AVAssetReaderVideoCompositionOutput(
       videoTracks: [track],
       videoSettings: [
-        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferPixelFormatTypeKey as String: hdr == nil
+          ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
         kCVPixelBufferMetalCompatibilityKey as String: true,
       ])
     output.videoComposition = composition
@@ -357,5 +366,57 @@ final class VideoMosaicProcessor {
     reader.add(output)
     writer.add(input)
     return (output, input)
+  }
+}
+
+/// HDR（HLG・PQ）のコマを、標準の色（BT.709）に変換する。
+/// iOS 標準の動画の書き出しと同じ変換を使う
+private final class HDRConverter {
+  /// 元の動画の明るさの決まり（AVVideoTransferFunctionKey の値）
+  let transferFunction: String
+
+  private let session: VTPixelTransferSession
+  private let converted: CVPixelBuffer
+
+  /// [track] が HDR でなければ nil。変換が無い iOS 15 以前でも nil にし、元の値のまま扱う
+  init?(track: AVAssetTrack, width: Int, height: Int) {
+    guard #available(iOS 16.0, *),
+      track.hasMediaCharacteristic(.containsHDRVideo),
+      let format = (track.formatDescriptions as? [CMFormatDescription])?.first,
+      let transferFunction = CMFormatDescriptionGetExtension(
+        format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+    else { return nil }
+
+    var session: VTPixelTransferSession?
+    VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
+    var buffer: CVPixelBuffer?
+    let attributes: [CFString: Any] = [
+      kCVPixelBufferMetalCompatibilityKey: true,
+      kCVPixelBufferIOSurfacePropertiesKey: [CFString: Any](),
+    ]
+    CVPixelBufferCreate(
+      nil, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &buffer)
+    guard let session = session, let buffer = buffer else { return nil }
+
+    for (key, value) in [
+      (kVTPixelTransferPropertyKey_DestinationColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2),
+      (kVTPixelTransferPropertyKey_DestinationTransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2),
+      (kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
+    ] {
+      VTSessionSetProperty(session, key: key, value: value)
+    }
+    self.transferFunction = transferFunction
+    self.session = session
+    converted = buffer
+  }
+
+  /// 返すコマは使い回すので、次に呼ぶまでに使い終えること
+  func convert(_ source: CVPixelBuffer) throws -> CVPixelBuffer {
+    guard #available(iOS 16.0, *) else { return source }
+    let status = VTPixelTransferSessionTransferImage(session, from: source, to: converted)
+    guard status == noErr else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+    return converted
   }
 }

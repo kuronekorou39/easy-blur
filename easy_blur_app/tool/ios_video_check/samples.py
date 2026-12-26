@@ -84,7 +84,7 @@ def build(folder: Path):
             "name": name, "input": f"{name}.{ext}", "output": f"{name}_out.mp4",
             "width": width, "height": height, "duration": duration, "args": args,
             "layers": json.dumps(layers or base_layers(width, height, duration)),
-            "box": layers is None, **info,
+            "box": layers is None, "reference": None, **info,
         })
 
     av = pattern() + beep()
@@ -119,15 +119,17 @@ def build(folder: Path):
     add("short_audio", pattern(duration=3) + beep(duration=2) + H264 + AAC, 640, 360, 3)
 
     # 色と大きさ
-    hlg = "color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc"
-    grays = ",".join(
-        f"drawbox=x={i * 64}:y=0:w=64:h=360:color=0x{round(i / 9 * 255):02x}{round(i / 9 * 255):02x}"
-        f"{round(i / 9 * 255):02x}:t=fill" for i in range(10))
-    add("hlg", ["-f", "lavfi", "-i", "color=black:size=640x360:rate=30:duration=1,format=gbrp10le," + grays
-                + f",scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le,setparams={hlg}:range=tv",
-                "-c:v", "libx265", "-tag:v", "hvc1", "-x265-params",
-                "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc"],
-        640, 360, 1, gray=True)
+    # HDR は、iOS 標準の書き出し（reference）と同じ色になるかを見る
+    patches = ["000000", "404040", "808080", "bfbfbf", "ffffff",
+               "bf1a1a", "1abf1a", "1a1abf", "9e806b", "664c40"]
+    boxes = ",".join(f"drawbox=x={i * 64}:y=0:w=64:h=360:color=0x{c}:t=fill" for i, c in enumerate(patches))
+    for name, curve in (("hlg", "arib-std-b67"), ("pq", "smpte2084")):
+        add(name, ["-f", "lavfi", "-i", f"color=black:size=640x360:rate=30:duration=1,format=gbrp10le,{boxes},"
+                   "scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le,setparams="
+                   f"color_primaries=bt2020:color_trc={curve}:colorspace=bt2020nc:range=tv",
+                   "-c:v", "libx265", "-tag:v", "hvc1", "-x265-params",
+                   f"log-level=error:colorprim=bt2020:transfer={curve}:colormatrix=bt2020nc"],
+            640, 360, 1, box=False, reference=f"{name}_ref.mp4")
     # 色の見本には何も重ねず、全体の色を比べる
     hidden = [layer("fill", "rectangle", [(0, 0, 0, 1, 1, 20.0, 0.0)], 86400000)]
     for name, matrix, tag, span in (
