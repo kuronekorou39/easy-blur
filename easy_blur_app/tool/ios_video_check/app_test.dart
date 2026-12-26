@@ -45,6 +45,8 @@ EditorProject project(String file, Size size) => EditorProject(
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // テストの途中で iOS がアクセシビリティを有効にすると、後始末の漏れと数えられて失敗する
+  binding.platformDispatcher.onSemanticsEnabledChanged = null;
   final access = File('$samples/access').readAsStringSync().trim();
   var shown = <String?>[];
   // 結果は run_app.sh がファイルで受け取る
