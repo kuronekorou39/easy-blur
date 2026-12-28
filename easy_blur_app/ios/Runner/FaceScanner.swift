@@ -159,6 +159,8 @@ final class FaceScanner {
             x: $0.minX * videoSize.width, y: $0.minY * videoSize.height,
             width: $0.width * videoSize.width, height: $0.height * videoSize.height)
         }
+        // 途中で裏に回ると一部だけ調べ損ねることがあるので、戻ってから同じコマを調べ直す
+        try checkActive(since: suspendCount)
         let sample = Sample(timeMs: Int(timeMs.rounded()), faces: faces)
         samples.append(sample)
         while nextMs - Self.earlyToleranceMs <= timeMs { nextMs += intervalMs }

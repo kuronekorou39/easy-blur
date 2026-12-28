@@ -1,6 +1,6 @@
 """検出した顔の位置と時刻を正しい値と比べ、問題があれば失敗で終わる。
 
-使い方: python verify.py <samples.py と check_faces を実行したフォルダ>
+使い方: python verify.py <samples.py と check_faces を実行したフォルダ> <結果のファイル名>
 """
 
 import json
@@ -140,7 +140,7 @@ def check(folder, face, case, result):
 def main():
     folder = Path(sys.argv[1])
     data = json.loads((folder / "cases.json").read_text(encoding="utf-8"))
-    results = json.loads((folder / "results.json").read_text(encoding="utf-8"))
+    results = json.loads((folder / sys.argv[2]).read_text(encoding="utf-8"))
     failed = 0
     for case in data["cases"]:
         problems, note = check(folder, data["face"], case, results[case["name"]])

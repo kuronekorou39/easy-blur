@@ -40,7 +40,7 @@ python tool/ui_preview/build.py     # 画面をブラウザーで確認する HT
 手元に Mac が無くても iOS の書き出しと顔検出（Swift）を確かめられるように、GitHub の Mac で動かす。`ios/Runner/*.swift` かこのフォルダを変えて push すると `.github/workflows/ios-video-check.yml` が走る。
 
 - `convert`: `samples.py` が変則的な動画（向き・コマの間隔・音声の形式・色など）を作り、`main.swift` が書き出し処理を直接通し、`verify.py` がコマ数・時刻・音声・色・モザイクの位置を元の動画と比べる。書き出した動画は Artifacts から取れる。
-- `faces`: `faces/samples.py` が顔写真を決まった速さで動かした動画を作り、`faces/main.swift` が顔検出を直接通し、`faces/verify.py` が位置・時刻・見落とし・モザイクで覆えるかを正しい値と比べる。
+- `faces`: `faces/samples.py` が顔写真を決まった速さで動かした動画を作り、`faces/main.swift` が顔検出を直接通し、`faces/verify.py` が位置・時刻・見落とし・モザイクで覆えるかを正しい値と比べる。Vision の失敗のしかたが Mac と iOS で違うため、シミュレーターでも同じことをする。
 - `app`: `app_test.dart` がシミュレーターで本物のアプリを操作し、写真アプリへの保存（写真への許可が、すべて・選択した写真のみ・追加のみの3通り）、顔の検出、途中で別のアプリに切り替えたときの動きを確かめる。
 - 実機のカメラの Dolby Vision 動画、速さ、発熱、実際の動画での顔の見つかりやすさは確かめられない。
 

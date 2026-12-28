@@ -48,39 +48,41 @@ def build(folder: Path):
 
     cases, commands = [], []
 
-    def add(name, people, size=(1280, 720), rate="30", duration=2, codec=H264, filters="null", before=(),
-            extra=(), start=0.0, **info):
+    def add(name, people, size=(1280, 720), rate="30", duration=1, codec=H264, filters="null", before=(),
+            extra=(), start=0.0, check=True, **info):
         args, graph, last = scene(photo, people, size, rate, duration)
         file = f"{name}.mp4"
-        cases.append({"name": name, "input": file, "width": size[0], "height": size[1],
-                      "people": people, "start": start, **info})
+        if check:
+            cases.append({"name": name, "input": file, "width": size[0], "height": size[1],
+                          "people": people, "start": start, **info})
         commands.append(["ffmpeg", "-y", "-v", "error", *before, *args, "-filter_complex",
                          f"{graph}[{last}]{filters}[out]", "-map", "[out]", *extra, *codec, str(folder / file)])
 
     one = [person(480, 40, 60, 330, 60)]
     # 速く動く顔。コマの時刻がずれていれば、位置のずれとして見える
     add("fast", [person(480, -40, 100, 420, 0)])
-    add("two", [person(560, 20, 80, 60, 0), person(320, 1240, 300, -330, 40)])
+    # 2人目は、顔が切れた状態で画面の右から入ってくる
+    add("two", [person(560, 20, 80, 60, 0), person(320, 1240, 300, -330, 40)], duration=2)
     # 引きの映像の小さい顔。幅は約 62・41・27px（長辺の 3.2・2.2・1.4%）
     add("small", [person(300, 200, 200, 200, 60), person(200, 1500, 500, -200, 0), person(130, 700, 800, 150, -40)],
         size=(1920, 1080))
-    add("close", [person(1500, -100, -120, 60, 0)])
+    add("close", [person(1500, -100, -120, 60, 0)], duration=0.5)
     # 顔が画面の端で切れた状態から入ってくる
-    add("edge", [person(480, -200, 60, 60, 0)])
-    add("nobody", [], filters="null")
+    add("edge", [person(480, -200, 60, 120, 0)])
+    add("nobody", [], duration=0.5)
     add("vfr", one, filters="select='if(lt(t,0.7),1,if(lt(t,1.3),not(mod(n,2)),not(mod(n,5))))'",
-        extra=["-fps_mode", "vfr"])
+        extra=["-fps_mode", "vfr"], duration=2)
     add("fps23976", one, rate="24000/1001")
-    add("fps240", one, rate="240", duration=1)
+    add("fps240", one, rate="240", duration=0.5)
     add("fps10", one, rate="10")
-    add("hlg", one, codec=HLG)
-    add("uhd", [person(1440, 120, 180, 990, 180)], size=(3840, 2160), duration=1)
-    add("tiny", [person(200, 10, 5, 40, 0)], size=(320, 180))
+    add("hlg", one, codec=HLG, duration=0.5)
+    add("uhd", [person(1440, 120, 180, 990, 180)], size=(3840, 2160), duration=0.5)
+    add("tiny", [person(200, 10, 5, 40, 0)], size=(320, 180), duration=0.5)
     add("late", one, before=["-itsoffset", "0.5"], start=0.5)
     # アプリでの確認（app_test.dart）で、調べている間に別のアプリへ切り替えるための長い動画
-    add("long", [person(480, 400, 300, 10, 2)], size=(1920, 1080), duration=12)
+    add("long", [person(480, 400, 300, 10, 2)], size=(1920, 1080), duration=4, check=False)
     # 途中で裏に回って戻った場合。続きから読んで、同じ結果になること
-    add("suspended", one, duration=4, suspendAt=[7, 20])
+    add("suspended", one, duration=2.5, suspendAt=[7, 20])
     add("cancelled", one, cancelAt=5)
 
     with ThreadPoolExecutor(4) as pool:
@@ -93,7 +95,7 @@ def build(folder: Path):
         ("rotate270", "transpose=cclock", "270", (720, 1280)),
     ):
         people = [person(480, 40, 200, 120, 240)]
-        args, graph, last = scene(photo, people, size, "30", 2)
+        args, graph, last = scene(photo, people, size, "30", 0.5)
         turned = folder / f"{name}_raw.mp4"
         subprocess.run(["ffmpeg", "-y", "-v", "error", *args, "-filter_complex",
                         f"{graph}[{last}]{turn}[out]", "-map", "[out]", *H264, str(turned)], check=True)

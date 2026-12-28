@@ -53,7 +53,8 @@ jobs:
           name: converted
           path: ${{ env.SAMPLES }}
 
-  # 顔写真を動かした動画を調べ、見つけた位置と時刻を正しい値と比べる
+  # 顔写真を動かした動画を調べ、見つけた位置と時刻を正しい値と比べる。
+  # Vision の失敗のしかたが Mac と iOS で違うので、シミュレーターでも同じことをする
   faces:
     runs-on: macos-26
     timeout-minutes: 30
@@ -62,6 +63,15 @@ jobs:
         working-directory: easy_blur_app/tool/ios_video_check/faces
     steps:
       - uses: actions/checkout@v4
+      - name: Boot simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          names = [d for k in sorted(devices) if 'iOS' in k for d in devices[k] if d['name'].startswith('iPhone')]
+          print(names[-1]['udid'])")
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE"
       - name: Install tools
         run: brew install --quiet ffmpeg
       - name: Make samples
@@ -71,12 +81,24 @@ jobs:
           cd ../../../ios/Runner
           xcrun -sdk iphoneos swiftc -typecheck -suppress-warnings -target arm64-apple-ios13.0 \
             VideoFrameSource.swift FaceDetector.swift FaceScanner.swift
-          swiftc -O -o "$RUNNER_TEMP/check_faces" \
-            VideoFrameSource.swift FaceDetector.swift FaceScanner.swift ../../tool/ios_video_check/faces/main.swift
-      - name: Scan
-        run: '"$RUNNER_TEMP/check_faces" "$SAMPLES"'
-      - name: Verify
-        run: python3 verify.py "$SAMPLES"
+          SOURCES="VideoFrameSource.swift FaceDetector.swift FaceScanner.swift ../../tool/ios_video_check/faces/main.swift"
+          swiftc -O -suppress-warnings -o "$RUNNER_TEMP/check_faces" $SOURCES
+          xcrun -sdk iphonesimulator swiftc -O -suppress-warnings -target arm64-apple-ios16.0-simulator \
+            -o "$RUNNER_TEMP/check_faces_ios" $SOURCES
+      - name: Scan on Mac
+        timeout-minutes: 8
+        run: '"$RUNNER_TEMP/check_faces" "$SAMPLES" mac.json'
+      - name: Verify Mac
+        run: python3 verify.py "$SAMPLES" mac.json
+      - name: Scan on simulator
+        if: always()
+        timeout-minutes: 12
+        run: |
+          xcrun simctl bootstatus "$DEVICE"
+          xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/check_faces_ios" "$SAMPLES" ios.json
+      - name: Verify simulator
+        if: always()
+        run: python3 verify.py "$SAMPLES" ios.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

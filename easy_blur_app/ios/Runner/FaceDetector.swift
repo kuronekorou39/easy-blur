@@ -16,6 +16,8 @@ final class FaceDetector {
   private static let overlapRatio = 0.05
   /// 部分の切れ目にこれだけ近い枠は、途中で切れた顔とみなす（部分の一辺に対する比率）
   private static let cutMarginRatio = 0.01
+  /// 失敗した部分を取り直すとき、上下左右に広げる幅（部分の一辺に対する比率）
+  private static let retryMarginRatio = 0.25
   /// 小さいほうの面積のこれだけが重なる枠は、同じ顔とみなす
   private static let sameFaceOverlap = 0.5
   /// Vision の枠は眉の辺りからあごまでなので、額も入るように上へ広げる（枠の高さに対する
@@ -26,42 +28,64 @@ final class FaceDetector {
 
   /// [image] は BGRA。返す枠は、左上を原点とし、画像の幅と高さをそれぞれ 1 とする
   func detect(_ image: CVPixelBuffer) throws -> [CGRect] {
-    let width = CVPixelBufferGetWidth(image)
-    let height = CVPixelBufferGetHeight(image)
-    var faces = try detectOnce(image)
-
+    let bounds = CGRect(
+      x: 0, y: 0, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
     CVPixelBufferLockBaseAddress(image, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
-    for tile in Self.tiles(width: width, height: height) {
-      let origin = tile.origin
-      for face in try detectOnce(Self.crop(image, to: tile)) {
-        let face = face.offsetBy(dx: origin.x, dy: origin.y)
-        // 切れた顔は、隣の部分か全体のほうに全部が写っている
-        if Self.isCut(face, by: tile, width: width, height: height) { continue }
-        if faces.contains(where: { Self.isSame($0, face) }) { continue }
-        faces.append(face)
+
+    var faces: [CGRect] = []
+    var failure: Error?
+    var succeeded = false
+    for region in [bounds] + Self.tiles(width: Int(bounds.width), height: Int(bounds.height)) {
+      do {
+        for face in try detect(image, bounds: bounds, region: region)
+        where !faces.contains(where: { Self.isSame($0, face) }) {
+          faces.append(face)
+        }
+        succeeded = true
+      } catch {
+        failure = error
       }
     }
+    // 一部だけの失敗なら、前後のコマで補える。どこも調べられなければ、検出が使えていない
+    if let failure = failure, !succeeded { throw failure }
+
     return faces.map { face in
       let forehead = face.height * CGFloat(Self.foreheadRatio)
       return CGRect(
-        x: face.minX / CGFloat(width), y: (face.minY - forehead) / CGFloat(height),
-        width: face.width / CGFloat(width), height: (face.height + forehead) / CGFloat(height))
+        x: face.minX / bounds.width, y: (face.minY - forehead) / bounds.height,
+        width: face.width / bounds.width, height: (face.height + forehead) / bounds.height)
     }
   }
 
-  /// [image] をそのまま Vision に渡す。返す枠は px で、左上が原点
-  private func detectOnce(_ image: CVPixelBuffer) throws -> [CGRect] {
-    try VNImageRequestHandler(cvPixelBuffer: image, orientation: .up).perform([request])
-    let width = CGFloat(CVPixelBufferGetWidth(image))
-    let height = CGFloat(CVPixelBufferGetHeight(image))
-    return (request.results ?? []).map { face in
+  /// [image] のうち [region] を調べる。返す枠は [image] の座標（px、左上が原点）
+  private func detect(_ image: CVPixelBuffer, bounds: CGRect, region: CGRect) throws -> [CGRect] {
+    do {
+      let part = region == bounds ? image : try Self.crop(image, bounds: bounds, to: region)
+      return try find(in: part, at: region, bounds: bounds)
+    } catch {
+      // Vision は、端で切れた顔があると、まれに内部の回転で失敗する。同じ画像では何度でも
+      // 失敗するので、周りを広げて取り直す
+      let wider = region.insetBy(
+        dx: -(region.width * CGFloat(Self.retryMarginRatio)).rounded(),
+        dy: -(region.height * CGFloat(Self.retryMarginRatio)).rounded())
+      return try find(
+        in: Self.crop(image, bounds: bounds, to: wider), at: wider, bounds: bounds)
+    }
+  }
+
+  /// [region] を写した画像 [part] を Vision に渡す。返す枠は元の画像の座標
+  private func find(in part: CVPixelBuffer, at region: CGRect, bounds: CGRect) throws -> [CGRect] {
+    try VNImageRequestHandler(cvPixelBuffer: part, orientation: .up).perform([request])
+    return (request.results ?? []).map { face -> CGRect in
       // Vision の座標は左下が原点で、幅と高さをそれぞれ 1 とする
       let box = face.boundingBox
       return CGRect(
-        x: box.minX * width, y: (1 - box.maxY) * height,
-        width: box.width * width, height: box.height * height)
+        x: region.minX + box.minX * region.width, y: region.minY + (1 - box.maxY) * region.height,
+        width: box.width * region.width, height: box.height * region.height)
     }
+    // 切れた顔は、隣の部分か全体のほうに全部が写っている
+    .filter { !Self.isCut($0, by: region, bounds: bounds) }
   }
 
   private static func tiles(width: Int, height: Int) -> [CGRect] {
@@ -83,27 +107,45 @@ final class FaceDetector {
     }
   }
 
-  /// [image] の一部を、写さずにそのまま指す画像。使い終えるまで [image] をロックしておくこと
-  private static func crop(_ image: CVPixelBuffer, to tile: CGRect) throws -> CVPixelBuffer {
+  /// [image] の [region] を写した画像。[image] の外にはみ出す所は灰色にする。
+  /// [image] をロックしてから呼ぶこと
+  private static func crop(_ image: CVPixelBuffer, bounds: CGRect, to region: CGRect) throws
+    -> CVPixelBuffer
+  {
     let bytesPerPixel = 4
-    let bytesPerRow = CVPixelBufferGetBytesPerRow(image)
+    let gray: Int32 = 0x80
     var part: CVPixelBuffer?
-    if let base = CVPixelBufferGetBaseAddress(image) {
-      CVPixelBufferCreateWithBytes(
-        nil, Int(tile.width), Int(tile.height), kCVPixelFormatType_32BGRA,
-        base + Int(tile.minY) * bytesPerRow + Int(tile.minX) * bytesPerPixel, bytesPerRow,
-        nil, nil, nil, &part)
-    }
+    let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [CFString: Any]()] as CFDictionary
+    CVPixelBufferCreate(
+      nil, Int(region.width), Int(region.height), kCVPixelFormatType_32BGRA, attributes, &part)
     guard let result = part else { throw VideoError.graphicsUnavailable }
+    CVPixelBufferLockBaseAddress(result, [])
+    defer { CVPixelBufferUnlockBaseAddress(result, []) }
+    guard let source = CVPixelBufferGetBaseAddress(image),
+      let target = CVPixelBufferGetBaseAddress(result)
+    else { throw VideoError.graphicsUnavailable }
+
+    let sourceRow = CVPixelBufferGetBytesPerRow(image)
+    let targetRow = CVPixelBufferGetBytesPerRow(result)
+    let copied = region.intersection(bounds)
+    if copied != region { memset(target, gray, targetRow * Int(region.height)) }
+    let left = Int(copied.minX - region.minX) * bytesPerPixel
+    for y in Int(copied.minY)..<Int(copied.maxY) {
+      memcpy(
+        target + (y - Int(region.minY)) * targetRow + left,
+        source + y * sourceRow + Int(copied.minX) * bytesPerPixel,
+        Int(copied.width) * bytesPerPixel)
+    }
     return result
   }
 
-  private static func isCut(_ face: CGRect, by tile: CGRect, width: Int, height: Int) -> Bool {
-    let margin = max(tile.width, tile.height) * CGFloat(cutMarginRatio)
-    return (tile.minX > 0 && face.minX < tile.minX + margin)
-      || (tile.minY > 0 && face.minY < tile.minY + margin)
-      || (tile.maxX < CGFloat(width) && face.maxX > tile.maxX - margin)
-      || (tile.maxY < CGFloat(height) && face.maxY > tile.maxY - margin)
+  /// 画像の途中にある [region] の切れ目に接しているか
+  private static func isCut(_ face: CGRect, by region: CGRect, bounds: CGRect) -> Bool {
+    let margin = max(region.width, region.height) * CGFloat(cutMarginRatio)
+    return (region.minX > bounds.minX && face.minX < region.minX + margin)
+      || (region.minY > bounds.minY && face.minY < region.minY + margin)
+      || (region.maxX < bounds.maxX && face.maxX > region.maxX - margin)
+      || (region.maxY < bounds.maxY && face.maxY > region.maxY - margin)
   }
 
   private static func isSame(_ a: CGRect, _ b: CGRect) -> Bool {

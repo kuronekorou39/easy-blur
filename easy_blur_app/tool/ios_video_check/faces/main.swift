@@ -1,5 +1,5 @@
-// iOS の顔検出を Mac 上で動かす確認用のコマンド。
-// 使い方: check_faces <samples.py が作ったフォルダ>
+// iOS の顔検出を Mac 上やシミュレーター上で動かす確認用のコマンド。
+// 使い方: check_faces <samples.py が作ったフォルダ> <結果のファイル名>
 import Foundation
 
 struct Case: Decodable {
@@ -60,4 +60,4 @@ for item in cases {
     result["error"] ?? "")
 }
 try JSONSerialization.data(withJSONObject: results, options: [.sortedKeys])
-  .write(to: folder.appendingPathComponent("results.json"))
+  .write(to: folder.appendingPathComponent(CommandLine.arguments[2]))

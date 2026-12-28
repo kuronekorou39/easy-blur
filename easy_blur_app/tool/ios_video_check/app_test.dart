@@ -21,7 +21,7 @@ import 'package:integration_test/integration_test.dart';
 const samples = String.fromEnvironment('SAMPLES');
 
 /// faces/samples.py が作る long.mp4 の長さ
-const longFaceVideo = Duration(seconds: 12);
+const longFaceVideo = Duration(seconds: 4);
 
 EditorProject project(String file, Size size) => EditorProject(
       mediaPath: '$samples/$file',
