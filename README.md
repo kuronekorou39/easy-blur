@@ -11,7 +11,7 @@ Flutter 製のモザイク・ぼかしエディター（Android / iPhone・iPad�
 1. [最新リリース](https://github.com/kuronekorou39/easy-blur/releases/latest) から `easy-blur-vX.Y.Z-arm64.apk` をダウンロード
 2. Android 端末でAPKを開いてインストール（「提供元不明のアプリ」の許可が必要な場合があります）
 
-iPhone・iPad 用の `easy-blur-ios-vX.Y.Z.ipa` は署名していないため、自分で署名してから入れる必要があります。顔の自動検出は Android のみ対応しています。
+iPhone・iPad 用の `easy-blur-ios-vX.Y.Z.ipa` は署名していないため、自分で署名してから入れる必要があります。
 
 アプリのホーム画面下部に現在のバージョンが表示され、新しいリリースがあると更新リンクが表示されます。
 

@@ -74,6 +74,8 @@ def build(folder: Path):
     add("uhd", [person(1440, 120, 180, 990, 180)], size=(3840, 2160), duration=1)
     add("tiny", [person(200, 10, 5, 40, 0)], size=(320, 180))
     add("late", one, before=["-itsoffset", "0.5"], offset=0.5)
+    # アプリでの確認（app_test.dart）で、調べている間に別のアプリへ切り替えるための長い動画
+    add("long", [person(480, 400, 300, 10, 2)], size=(1920, 1080), duration=60)
     # 途中で裏に回って戻った場合。続きから読んで、同じ結果になること
     add("suspended", one, duration=4, suspendAt=[7, 20])
     add("cancelled", one, cancelAt=5)

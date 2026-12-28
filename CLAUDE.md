@@ -35,13 +35,14 @@ python tool/ui_preview/build.py     # 画面をブラウザーで確認する HT
 - アプリに新しいプラグインや MethodChannel を足したときは、`fakes.dart` にも見本の応答を足す。
 - 書体は `fonts.py` が PC の Noto Sans JP から作る（git 管理外）。実機の書体とは字の幅が少し違う。
 
-### iOS の動画の書き出しの確認（`tool/ios_video_check/`）
+### iOS の動画の書き出しと顔検出の確認（`tool/ios_video_check/`）
 
-手元に Mac が無くても iOS の書き出し（Swift）を確かめられるように、GitHub の Mac で動かす。`ios/Runner/*.swift` かこのフォルダを変えて push すると `.github/workflows/ios-video-check.yml` が走る。
+手元に Mac が無くても iOS の書き出しと顔検出（Swift）を確かめられるように、GitHub の Mac で動かす。`ios/Runner/*.swift` かこのフォルダを変えて push すると `.github/workflows/ios-video-check.yml` が走る。
 
 - `convert`: `samples.py` が変則的な動画（向き・コマの間隔・音声の形式・色など）を作り、`main.swift` が書き出し処理を直接通し、`verify.py` がコマ数・時刻・音声・色・モザイクの位置を元の動画と比べる。書き出した動画は Artifacts から取れる。
-- `app`: `app_test.dart` がシミュレーターで本物のアプリを操作し、写真アプリへの保存（写真への許可が、すべて・選択した写真のみ・追加のみの3通り）と、途中で別のアプリに切り替えたときの動きを確かめる。
-- 実機のカメラの Dolby Vision 動画、速さ、発熱は確かめられない。
+- `faces`: `faces/samples.py` が顔写真を決まった速さで動かした動画を作り、`faces/main.swift` が顔検出を直接通し、`faces/verify.py` が位置・時刻・見落とし・モザイクで覆えるかを正しい値と比べる。
+- `app`: `app_test.dart` がシミュレーターで本物のアプリを操作し、写真アプリへの保存（写真への許可が、すべて・選択した写真のみ・追加のみの3通り）、顔の検出、途中で別のアプリに切り替えたときの動きを確かめる。
+- 実機のカメラの Dolby Vision 動画、速さ、発熱、実際の動画での顔の見つかりやすさは確かめられない。
 
 ## リリース手順
 
@@ -73,7 +74,9 @@ python tool/ui_preview/build.py     # 画面をブラウザーで確認する HT
 - 実際の動画書き出しは `lib/utils/video_exporter.dart` が `MethodChannel`（`com.easyblur.easy_blur_app/video_processor`）経由でネイティブ側に処理を委譲する。
   - Android: `android/app/src/main/kotlin/com/easyblur/easy_blur_app/`（`VideoMosaicProcessor.kt` が MediaCodec + OpenGL でモザイクを焼き込み、`MosaicRenderer.kt` / `FrameBlur.kt` / `InputSurface.kt` / `OutputSurface.kt` がその補助）。
   - iOS: `ios/Runner/`（`VideoMosaicProcessor.swift` が AVFoundation で読み書きし、`MosaicRenderer.swift` が Metal でモザイクを重ねる。受け口は `VideoProcessorChannel.swift`）。HDR の動画は、iOS 標準の書き出しと同じ変換で SDR（BT.709）にして保存する。裏に回ると iOS が描画を止めるため、中断して理由を伝える。
-- 顔の自動検出（Android のみ）は `FaceScanner.kt`（ML Kit）が `VideoFrameSampler.kt` で動画を先頭から1回通して読み、`lib/utils/face_track_builder.dart` が結果を人物ごとのレイヤーにまとめる。動画の読み取りは書き出しと共通の `VideoDecoders.kt` を通す（iPhone の Dolby Vision 動画を HEVC として読む処理がある）。
+- 顔の自動検出は、ネイティブ側が動画を先頭から1回通して読みながら調べ、`lib/utils/face_track_builder.dart` が結果を人物ごとのレイヤーにまとめる。
+  - Android: `FaceScanner.kt`（ML Kit）が `VideoFrameSampler.kt` で読む。動画の読み取りは書き出しと共通の `VideoDecoders.kt` を通す（iPhone の Dolby Vision 動画を HEVC として読む処理がある）。
+  - iOS: `FaceScanner.swift`（Vision）が、書き出しと共通の `VideoFrameSource.swift` で読む。裏に回ると休み、戻ると続きから調べる。
 - レイヤーは一覧の順に描かれ、後のものほど上に来る。どれも元の映像から作るため、粗いモザイクの上に細かいモザイクを重ねると、そこだけ細かく見える。
 - **プレビュー・Android・iOS は独立した実装**なので、モザイクの見た目やエフェクトの種類（`MosaicType`/`MosaicShape`）を変更する際は、Dart側の `MosaicPainter` / `MosaicEffectLayer` と、ネイティブ側の `MosaicRenderer.kt` / `MosaicRenderer.swift` をすべて確認・同期する必要がある。
 

@@ -38,7 +38,7 @@ class FaceScanProgress {
   double get fraction => total > 0 ? processed / total : 0;
 }
 
-/// Android ネイティブ (Kotlin + ML Kit) で動画内の顔を検出する。
+/// ネイティブ側（Android は ML Kit、iOS は Vision）で動画内の顔を検出する。
 /// 検出は端末内で行い、動画を外部へ送らない
 class FaceScanner {
   static const _channel = VideoProcessorChannel.channel;
@@ -56,7 +56,8 @@ class FaceScanner {
 
   /// 顔検出に対応しているプラットフォームか
   static bool get isSupported =>
-      defaultTargetPlatform == TargetPlatform.android;
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   static void _registerListener() {
     if (_listenerRegistered) return;
@@ -79,7 +80,7 @@ class FaceScanner {
   /// [videoSize] は表示座標系（回転補正後）のサイズで、返る矩形も同じ座標系。
   /// 顔が無かった時刻も空のサンプルとして含まれる。
   /// [cancel] で中断されると [FaceScanCancelledException] を投げる。
-  /// Android 以外では [UnsupportedError] を投げる
+  /// 対応していないプラットフォームでは [UnsupportedError] を投げる
   static Future<List<FaceSample>> scan({
     required String videoPath,
     required Size videoSize,
@@ -87,7 +88,7 @@ class FaceScanner {
     ValueChanged<FaceScanProgress>? onProgress,
   }) async {
     if (!isSupported) {
-      throw UnsupportedError('顔の自動検出は Android のみ対応しています');
+      throw UnsupportedError('顔の自動検出に対応していません');
     }
     _registerListener();
 

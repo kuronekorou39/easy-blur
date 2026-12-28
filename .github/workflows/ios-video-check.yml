@@ -114,6 +114,7 @@ jobs:
       - name: Make samples
         run: |
           python3 tool/ios_video_check/samples.py "$SAMPLES"
+          python3 tool/ios_video_check/faces/samples.py "$SAMPLES/faces"
           ffmpeg -v error -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=60 \
             -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$SAMPLES/long.mp4"
       # 写真への許可を変えながら何度も起動するので、確認用の画面を組み込んだアプリを作る

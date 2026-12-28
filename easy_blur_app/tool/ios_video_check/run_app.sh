@@ -15,13 +15,16 @@ grant_photos() {
     where client='$APP' and service='kTCCServicePhotos'"
 }
 
-# 印のファイルができたら、設定アプリを前面に出してから戻す
+# 印のファイルができるたびに、設定アプリを前面に出してから戻す
 switch_app() {
-  while [ ! -f "$SAMPLES/switch_now" ]; do sleep 0.2; done
-  sleep 1
-  xcrun simctl launch "$DEVICE" com.apple.Preferences
-  sleep 5
-  xcrun simctl launch "$DEVICE" $APP
+  while true; do
+    while [ ! -f "$SAMPLES/switch_now" ]; do sleep 0.2; done
+    rm "$SAMPLES/switch_now"
+    sleep 1
+    xcrun simctl launch "$DEVICE" com.apple.Preferences
+    sleep 5
+    xcrun simctl launch "$DEVICE" $APP
+  done
 }
 
 switch_app &
@@ -51,7 +54,7 @@ done
 python3 - "$OUT" <<'PY'
 import json, pathlib, sys
 ok = True
-for access, count in (('full', 2), ('limited', 1), ('add', 1)):
+for access, count in (('full', 4), ('limited', 1), ('add', 1)):
     path = pathlib.Path(sys.argv[1], f'result_{access}.json')
     result = json.loads(path.read_text()) if path.exists() else {'tests': {}}
     tests = result['tests']
