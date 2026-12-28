@@ -1,6 +1,6 @@
 name: iOS video check
 
-# iOS の動画の書き出し（Swift）を Mac 上で実際に動かして確かめる。
+# iOS の動画の書き出しと顔検出（Swift）を Mac 上で実際に動かして確かめる。
 # 手元に Mac が無くても確認できるようにするためのもので、リリースには関係しない
 on:
   push:
@@ -39,9 +39,9 @@ jobs:
           cd ../../ios/Runner
           # Mac 用のビルドでは、古い iOS で使えない機能の混入に気づけない
           xcrun -sdk iphoneos swiftc -typecheck -suppress-warnings -target arm64-apple-ios13.0 \
-            MosaicLayerParams.swift MosaicRenderer.swift VideoMosaicProcessor.swift
+            MosaicLayerParams.swift MosaicRenderer.swift VideoFrameSource.swift VideoMosaicProcessor.swift
           swiftc -O -o "$RUNNER_TEMP/check" \
-            MosaicLayerParams.swift MosaicRenderer.swift VideoMosaicProcessor.swift \
+            MosaicLayerParams.swift MosaicRenderer.swift VideoFrameSource.swift VideoMosaicProcessor.swift \
             ../../tool/ios_video_check/main.swift
       - name: Convert
         run: '"$RUNNER_TEMP/check" "$SAMPLES"'
@@ -52,6 +52,36 @@ jobs:
         with:
           name: converted
           path: ${{ env.SAMPLES }}
+
+  # 顔写真を動かした動画を調べ、見つけた位置と時刻を正しい値と比べる
+  faces:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: easy_blur_app/tool/ios_video_check/faces
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: brew install --quiet ffmpeg
+      - name: Make samples
+        run: python3 samples.py "$SAMPLES"
+      - name: Build
+        run: |
+          cd ../../../ios/Runner
+          xcrun -sdk iphoneos swiftc -typecheck -suppress-warnings -target arm64-apple-ios13.0 \
+            VideoFrameSource.swift FaceScanner.swift
+          swiftc -O -o "$RUNNER_TEMP/check_faces" \
+            VideoFrameSource.swift FaceScanner.swift ../../tool/ios_video_check/faces/main.swift
+      - name: Scan
+        run: '"$RUNNER_TEMP/check_faces" "$SAMPLES"'
+      - name: Verify
+        run: python3 verify.py "$SAMPLES"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: faces
+          path: ${{ env.SAMPLES }}/*.json
 
   # 本物のアプリをシミュレーターで動かし、保存ボタンから写真アプリまでを通す
   app:

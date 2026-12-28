@@ -19,6 +19,8 @@
 		EB2000000000000000000002 /* MosaicRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000002 /* MosaicRenderer.swift */; };
 		EB2000000000000000000003 /* VideoMosaicProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000003 /* VideoMosaicProcessor.swift */; };
 		EB2000000000000000000004 /* VideoProcessorChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000004 /* VideoProcessorChannel.swift */; };
+		EB2000000000000000000005 /* VideoFrameSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000005 /* VideoFrameSource.swift */; };
+		EB2000000000000000000006 /* FaceScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000006 /* FaceScanner.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,6 +67,8 @@
 		EB1000000000000000000002 /* MosaicRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicRenderer.swift; sourceTree = "<group>"; };
 		EB1000000000000000000003 /* VideoMosaicProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoMosaicProcessor.swift; sourceTree = "<group>"; };
 		EB1000000000000000000004 /* VideoProcessorChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoProcessorChannel.swift; sourceTree = "<group>"; };
+		EB1000000000000000000005 /* VideoFrameSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameSource.swift; sourceTree = "<group>"; };
+		EB1000000000000000000006 /* FaceScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceScanner.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -131,6 +135,8 @@
 				EB1000000000000000000002 /* MosaicRenderer.swift */,
 				EB1000000000000000000003 /* VideoMosaicProcessor.swift */,
 				EB1000000000000000000004 /* VideoProcessorChannel.swift */,
+				EB1000000000000000000005 /* VideoFrameSource.swift */,
+				EB1000000000000000000006 /* FaceScanner.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -289,6 +295,8 @@
 				EB2000000000000000000002 /* MosaicRenderer.swift in Sources */,
 				EB2000000000000000000003 /* VideoMosaicProcessor.swift in Sources */,
 				EB2000000000000000000004 /* VideoProcessorChannel.swift in Sources */,
+				EB2000000000000000000005 /* VideoFrameSource.swift in Sources */,
+				EB2000000000000000000006 /* FaceScanner.swift in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

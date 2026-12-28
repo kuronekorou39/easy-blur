@@ -1,28 +1,6 @@
 import AVFoundation
 import CoreVideo
 import Foundation
-import VideoToolbox
-
-enum VideoMosaicError: LocalizedError {
-  case noVideoTrack
-  case unsupportedVideo
-  case invalidLayers
-  case graphicsUnavailable
-  case diskFull
-  /// アプリが裏に回った。iOS はその間、描画と動画の変換を止める
-  case interrupted
-
-  var errorDescription: String? {
-    switch self {
-    case .noVideoTrack: return "映像が見つかりません"
-    case .unsupportedVideo: return "この動画の形式には対応していません"
-    case .invalidLayers: return "モザイクの情報を読み取れませんでした"
-    case .graphicsUnavailable: return "描画の準備に失敗しました"
-    case .diskFull: return "端末の空き容量が足りません"
-    case .interrupted: return "アプリを切り替えたため中断しました"
-    }
-  }
-}
 
 /// 動画にモザイクを焼き込んで書き出す。Android の VideoMosaicProcessor.kt に当たる。
 ///
@@ -44,7 +22,7 @@ final class VideoMosaicProcessor {
   private let onProgress: (Double) -> Void
 
   private let lock = NSLock()
-  private var interruption: VideoMosaicError?
+  private var interruption: VideoError?
 
   /// [videoSize] は回転補正後の大きさで、レイヤーの座標の基準になる
   init(
@@ -89,15 +67,12 @@ final class VideoMosaicProcessor {
     let isDiskFull =
       (error.domain == AVFoundationErrorDomain && error.code == AVError.diskFull.rawValue)
       || (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteOutOfSpaceError)
-    return isDiskFull ? VideoMosaicError.diskFull : error
+    return isDiskFull ? VideoError.diskFull : error
   }
 
   private func process() throws {
     let asset = AVURLAsset(
       url: inputURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-    guard let videoTrack = Self.mainTrack(of: asset, .video) else {
-      throw VideoMosaicError.noVideoTrack
-    }
     // エンコーダーは偶数の大きさしか受け付けない
     let width = Self.even(videoSize.width)
     let height = Self.even(videoSize.height)
@@ -105,15 +80,12 @@ final class VideoMosaicProcessor {
     let reader = try AVAssetReader(asset: asset)
     let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
 
-    let hdr = HDRConverter(track: videoTrack, width: width, height: height)
-    let videoOutput = Self.videoOutput(
-      videoTrack, asset: asset, width: width, height: height, hdr: hdr)
-    guard reader.canAdd(videoOutput) else { throw VideoMosaicError.unsupportedVideo }
-    reader.add(videoOutput)
+    let frames = try VideoFrameSource(asset: asset, reader: reader, width: width, height: height)
 
-    let videoSettings = Self.videoSettings(videoTrack, width: width, height: height)
+    let videoSettings = Self.videoSettings(
+      frameRate: frames.frameRate, width: width, height: height)
     guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
-      throw VideoMosaicError.unsupportedVideo
+      throw VideoError.unsupportedVideo
     }
     let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
     videoInput.expectsMediaDataInRealTime = false
@@ -132,8 +104,8 @@ final class VideoMosaicProcessor {
     let renderer = try MosaicRenderer(
       outputWidth: width, outputHeight: height, layerSpace: videoSize)
 
-    guard reader.startReading() else { throw reader.error ?? VideoMosaicError.unsupportedVideo }
-    guard writer.startWriting() else { throw writer.error ?? VideoMosaicError.unsupportedVideo }
+    guard reader.startReading() else { throw reader.error ?? VideoError.unsupportedVideo }
+    guard writer.startWriting() else { throw writer.error ?? VideoError.unsupportedVideo }
     writer.startSession(atSourceTime: .zero)
 
     let durationSeconds = asset.duration.seconds
@@ -145,26 +117,24 @@ final class VideoMosaicProcessor {
       while !videoDone || !audioDone {
         try checkInterruption()
         guard writer.status == .writing else {
-          throw writer.error ?? VideoMosaicError.unsupportedVideo
+          throw writer.error ?? VideoError.unsupportedVideo
         }
         var progressed = false
 
         if !videoDone && videoInput.isReadyForMoreMediaData {
           progressed = true
           try autoreleasepool {
-            guard let sample = videoOutput.copyNextSampleBuffer() else {
+            guard let (image, time) = frames.next() else {
               videoInput.markAsFinished()
               videoDone = true
               return
             }
-            guard var source = CMSampleBufferGetImageBuffer(sample) else { return }
-            if let hdr = hdr { source = try hdr.convert(source) }
-            let time = CMSampleBufferGetPresentationTimeStamp(sample)
             let target = try Self.makeBuffer(adaptor)
             try renderer.render(
-              source: source, target: target, layers: layers, timeMs: time.seconds * 1000)
+              source: try frames.standardColor(image), target: target, layers: layers,
+              timeMs: time.seconds * 1000)
             guard adaptor.append(target, withPresentationTime: time) else {
-              throw writer.error ?? VideoMosaicError.unsupportedVideo
+              throw writer.error ?? VideoError.unsupportedVideo
             }
             let progress = durationSeconds > 0 ? min(time.seconds / durationSeconds, 1) : 0
             if progress - reported >= 0.005 {
@@ -183,7 +153,7 @@ final class VideoMosaicProcessor {
               return
             }
             guard audio.input.append(sample) else {
-              throw writer.error ?? VideoMosaicError.unsupportedVideo
+              throw writer.error ?? VideoError.unsupportedVideo
             }
           }
         }
@@ -194,7 +164,7 @@ final class VideoMosaicProcessor {
 
       // 読み取りの失敗でもコマは終わる。途中までの動画を成功として扱わない
       guard reader.status == .completed else {
-        throw reader.error ?? VideoMosaicError.unsupportedVideo
+        throw reader.error ?? VideoError.unsupportedVideo
       }
     } catch {
       reader.cancelReading()
@@ -207,76 +177,20 @@ final class VideoMosaicProcessor {
     writer.finishWriting { finished.signal() }
     finished.wait()
     guard writer.status == .completed else {
-      throw writer.error ?? VideoMosaicError.unsupportedVideo
+      throw writer.error ?? VideoError.unsupportedVideo
     }
     onProgress(1)
   }
 
   // MARK: - 映像
 
-  private static func mainTrack(of asset: AVAsset, _ type: AVMediaType) -> AVAssetTrack? {
-    let tracks = asset.tracks(withMediaType: type)
-    return tracks.first { $0.isEnabled } ?? tracks.first
-  }
-
   private static func even(_ value: CGFloat) -> Int {
     return max(2, (Int(value.rounded()) + 1) / 2 * 2)
   }
 
-  /// 表示の向きに直したコマを出す読み取り口。
-  /// コマの時刻は元の動画のまま（間隔が一定でない動画でも増減しない）。
-  /// 色は BT.709 にそろえるが、HDR だけは変換されないので元のまま出し、[hdr] に任せる
-  private static func videoOutput(
-    _ track: AVAssetTrack, asset: AVAsset, width: Int, height: Int, hdr: HDRConverter?
-  ) -> AVAssetReaderVideoCompositionOutput {
-    let displayed = CGRect(origin: .zero, size: track.naturalSize)
-      .applying(track.preferredTransform)
-    let transform = track.preferredTransform
-      .concatenating(CGAffineTransform(translationX: -displayed.minX, y: -displayed.minY))
-      .concatenating(
-        CGAffineTransform(
-          scaleX: CGFloat(width) / displayed.width, y: CGFloat(height) / displayed.height))
-
-    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-    layer.setTransform(transform, at: .zero)
-    let instruction = AVMutableVideoCompositionInstruction()
-    instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
-    instruction.layerInstructions = [layer]
-
-    let composition = AVMutableVideoComposition()
-    composition.renderSize = CGSize(width: width, height: height)
-    composition.frameDuration = CMTime(
-      seconds: 1 / frameRate(of: track), preferredTimescale: 60000)
-    composition.sourceTrackIDForFrameTiming = track.trackID
-    composition.instructions = [instruction]
-    composition.colorPrimaries =
-      hdr == nil ? AVVideoColorPrimaries_ITU_R_709_2 : AVVideoColorPrimaries_ITU_R_2020
-    composition.colorTransferFunction =
-      hdr?.transferFunction ?? AVVideoTransferFunction_ITU_R_709_2
-    composition.colorYCbCrMatrix =
-      hdr == nil ? AVVideoYCbCrMatrix_ITU_R_709_2 : AVVideoYCbCrMatrix_ITU_R_2020
-
-    let output = AVAssetReaderVideoCompositionOutput(
-      videoTracks: [track],
-      videoSettings: [
-        kCVPixelBufferPixelFormatTypeKey as String: hdr == nil
-          ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
-        kCVPixelBufferMetalCompatibilityKey as String: true,
-      ])
-    output.videoComposition = composition
-    output.alwaysCopiesSampleData = false
-    return output
-  }
-
-  private static func frameRate(of track: AVAssetTrack) -> Double {
-    let rate = Double(track.nominalFrameRate)
-    return rate > 0 ? rate : baseFrameRate
-  }
-
-  private static func videoSettings(_ track: AVAssetTrack, width: Int, height: Int)
+  private static func videoSettings(frameRate rate: Double, width: Int, height: Int)
     -> [String: Any]
   {
-    let rate = frameRate(of: track)
     let pixels = Double(width * height)
     let useHEVC =
       max(width, height) > h264MaxSide || pixels * rate > h264MaxPixelsPerSecond
@@ -309,10 +223,10 @@ final class VideoMosaicProcessor {
   private static func makeBuffer(_ adaptor: AVAssetWriterInputPixelBufferAdaptor) throws
     -> CVPixelBuffer
   {
-    guard let pool = adaptor.pixelBufferPool else { throw VideoMosaicError.graphicsUnavailable }
+    guard let pool = adaptor.pixelBufferPool else { throw VideoError.graphicsUnavailable }
     var buffer: CVPixelBuffer?
     CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
-    guard let result = buffer else { throw VideoMosaicError.graphicsUnavailable }
+    guard let result = buffer else { throw VideoError.graphicsUnavailable }
     return result
   }
 
@@ -326,7 +240,7 @@ final class VideoMosaicProcessor {
   private static func audio(_ asset: AVAsset, reader: AVAssetReader, writer: AVAssetWriter)
     -> (output: AVAssetReaderTrackOutput, input: AVAssetWriterInput)?
   {
-    guard let track = mainTrack(of: asset, .audio), track.isDecodable,
+    guard let track = VideoFrameSource.mainTrack(of: asset, .audio), track.isDecodable,
       let formats = track.formatDescriptions as? [CMAudioFormatDescription],
       let format = formats.first,
       let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee
@@ -366,57 +280,5 @@ final class VideoMosaicProcessor {
     reader.add(output)
     writer.add(input)
     return (output, input)
-  }
-}
-
-/// HDR（HLG・PQ）のコマを、標準の色（BT.709）に変換する。
-/// iOS 標準の動画の書き出しと同じ変換を使う
-private final class HDRConverter {
-  /// 元の動画の明るさの決まり（AVVideoTransferFunctionKey の値）
-  let transferFunction: String
-
-  /// 変換して [converted] に入れる処理（iOS 16 からの型を、宣言に出さないため関数で持つ）
-  private let transfer: (CVPixelBuffer) -> OSStatus
-  private let converted: CVPixelBuffer
-
-  /// [track] が HDR でなければ nil。変換が無い iOS 15 以前でも nil にし、元の値のまま扱う
-  init?(track: AVAssetTrack, width: Int, height: Int) {
-    guard #available(iOS 16.0, *),
-      track.hasMediaCharacteristic(.containsHDRVideo),
-      let format = (track.formatDescriptions as? [CMFormatDescription])?.first,
-      let transferFunction = CMFormatDescriptionGetExtension(
-        format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
-    else { return nil }
-
-    var session: VTPixelTransferSession?
-    VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
-    var buffer: CVPixelBuffer?
-    let attributes: [CFString: Any] = [
-      kCVPixelBufferMetalCompatibilityKey: true,
-      kCVPixelBufferIOSurfacePropertiesKey: [CFString: Any](),
-    ]
-    CVPixelBufferCreate(
-      nil, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &buffer)
-    guard let session = session, let buffer = buffer else { return nil }
-
-    for (key, value) in [
-      (kVTPixelTransferPropertyKey_DestinationColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2),
-      (kVTPixelTransferPropertyKey_DestinationTransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2),
-      (kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
-    ] {
-      VTSessionSetProperty(session, key: key, value: value)
-    }
-    self.transferFunction = transferFunction
-    transfer = { VTPixelTransferSessionTransferImage(session, from: $0, to: buffer) }
-    converted = buffer
-  }
-
-  /// 返すコマは使い回すので、次に呼ぶまでに使い終えること
-  func convert(_ source: CVPixelBuffer) throws -> CVPixelBuffer {
-    let status = transfer(source)
-    guard status == noErr else {
-      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-    }
-    return converted
   }
 }

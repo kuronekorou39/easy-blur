@@ -29,7 +29,7 @@ final class MosaicRenderer {
 
   init(outputWidth: Int, outputHeight: Int, layerSpace: CGSize) throws {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
-    else { throw VideoMosaicError.graphicsUnavailable }
+    else { throw VideoError.graphicsUnavailable }
     self.queue = queue
     self.layerSpace = SIMD2(Float(layerSpace.width), Float(layerSpace.height))
 
@@ -54,7 +54,7 @@ final class MosaicRenderer {
 
     var cache: CVMetalTextureCache?
     CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache)
-    guard let cache = cache else { throw VideoMosaicError.graphicsUnavailable }
+    guard let cache = cache else { throw VideoError.graphicsUnavailable }
     textureCache = cache
   }
 
@@ -68,7 +68,7 @@ final class MosaicRenderer {
       let frame = CVMetalTextureGetTexture(sourceTexture),
       let output = CVMetalTextureGetTexture(targetTexture),
       let commands = queue.makeCommandBuffer()
-    else { throw VideoMosaicError.graphicsUnavailable }
+    else { throw VideoError.graphicsUnavailable }
 
     var encoder = try commands.makePass(to: output, load: .dontCare)
     encoder.setRenderPipelineState(basePipeline)
@@ -110,7 +110,7 @@ final class MosaicRenderer {
       commands.waitUntilCompleted()
     }
     if commands.status != .completed {
-      throw commands.error ?? VideoMosaicError.graphicsUnavailable
+      throw commands.error ?? VideoError.graphicsUnavailable
     }
     CVBufferPropagateAttachments(source, target)
   }
@@ -121,7 +121,7 @@ final class MosaicRenderer {
       kCFAllocatorDefault, textureCache, buffer, nil, Self.pixelFormat,
       CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0, &texture
     )
-    guard let result = texture else { throw VideoMosaicError.graphicsUnavailable }
+    guard let result = texture else { throw VideoError.graphicsUnavailable }
     return result
   }
 
@@ -428,7 +428,7 @@ private final class FrameBlur {
     descriptor.usage = [.renderTarget, .shaderRead]
     descriptor.storageMode = .private
     guard let created = device.makeTexture(descriptor: descriptor) else {
-      throw VideoMosaicError.graphicsUnavailable
+      throw VideoError.graphicsUnavailable
     }
     pool[level] = created
     return created
@@ -444,7 +444,7 @@ extension MTLCommandBuffer {
     pass.colorAttachments[0].loadAction = load
     pass.colorAttachments[0].storeAction = .store
     guard let encoder = makeRenderCommandEncoder(descriptor: pass) else {
-      throw VideoMosaicError.graphicsUnavailable
+      throw VideoError.graphicsUnavailable
     }
     return encoder
   }

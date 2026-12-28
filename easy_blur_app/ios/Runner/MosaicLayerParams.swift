@@ -82,13 +82,13 @@ extension MosaicLayerParams {
   /// 作らないように失敗させる
   static func parse(json: String) throws -> [MosaicLayerParams] {
     let root = try JSONSerialization.jsonObject(with: Data(json.utf8))
-    guard let list = root as? [[String: Any]] else { throw VideoMosaicError.invalidLayers }
+    guard let list = root as? [[String: Any]] else { throw VideoError.invalidLayers }
     return try list.map(parseLayer)
   }
 
   private static func parseLayer(_ map: [String: Any]) throws -> MosaicLayerParams {
     func number(_ source: [String: Any], _ key: String) throws -> Double {
-      guard let value = source[key] as? NSNumber else { throw VideoMosaicError.invalidLayers }
+      guard let value = source[key] as? NSNumber else { throw VideoError.invalidLayers }
       return value.doubleValue
     }
 
@@ -104,7 +104,7 @@ extension MosaicLayerParams {
       let inverted = map["inverted"] as? Bool,
       let fillColor = map["fillColor"] as? NSNumber,
       let keyframes = map["keyframes"] as? [[String: Any]]
-    else { throw VideoMosaicError.invalidLayers }
+    else { throw VideoError.invalidLayers }
 
     return MosaicLayerParams(
       effect: effect,
