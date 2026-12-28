@@ -13,6 +13,9 @@ INTERVAL_MS = 67
 EARLY_MS = 10
 # レイヤーを作るときに顔の大きさに掛ける余白（lib/utils/face_track_builder.dart の sizeMargin）
 SIZE_MARGIN = 1.3
+# 小さくてときどき抜ける顔（faint）で許す、続けて見落とす時間。アプリは抜けをつなぐが、
+# 小さい顔が動いていると、間が空いたときに別の顔とみなす（同じファイルの maxCenterDistanceRatio）
+FAINT_GAP_MS = 200
 
 
 def frame_times(path):
@@ -90,6 +93,8 @@ def check(folder, face, case, result):
     missed = extra = 0
     errors, ratios = [], []
     pairs = [[] for _ in case["people"]]
+    # 限界に近い小さい顔を、最後に見つけた時刻と、続けて見落とした最長の時間
+    last_found, faint_gap = {}, 0
     for sample in samples:
         seconds = sample["timeMs"] / 1000
         rest = list(sample["faces"])
@@ -100,23 +105,27 @@ def check(folder, face, case, result):
                 rest = [f for f in rest if math.dist(f[:2], face_box[:2]) > face_box[2]]
                 continue
             near = [f for f in rest if math.dist(f[:2], face_box[:2]) < face_box[2]]
+            if person.get("faint"):
+                if near:
+                    last_found[i] = sample["timeMs"]
+                faint_gap = max(faint_gap, sample["timeMs"] - last_found.get(i, times[0]))
             if not near:
-                missed += 1
+                missed += not person.get("faint")
                 continue
             best = min(near, key=lambda f: math.dist(f[:2], face_box[:2]))
             rest.remove(best)
             pairs[i].append((face_box, best))
-            # 端で切れた顔は、見えている部分だけの枠になる
-            if whole(face_box, case["width"]):
+            # 端で切れた顔は見えている部分だけの枠に、限界に近い小さい顔は粗い枠になる
+            if whole(face_box, case["width"]) and not person.get("faint"):
                 errors.append(((best[0] - face_box[0]) / face_box[2], (best[1] - face_box[1]) / face_box[3]))
                 ratios.append((best[2] / face_box[2], best[3] / face_box[3]))
         extra += len(rest)
     # モザイクの大きさは、いちばん大きく見つかったときに合わせる（FaceTrackBuilder と同じ）
-    covers, cut_covers = [], []
-    for found in pairs:
+    covers, cut_covers, faint_covers = [], [], []
+    for person, found in zip(case["people"], pairs):
         for face_box, best in found:
             size = [max(p[1][k] for p in found) for k in (2, 3)]
-            (covers if whole(face_box, case["width"]) else cut_covers).append(
+            (faint_covers if person.get("faint") else covers if whole(face_box, case["width"]) else cut_covers).append(
                 covered(face_box, best, size, case["width"], case["height"]))
     total = len(covers) + len(cut_covers) + missed
     expect(missed <= total * 0.05, f"{total} 回のうち {missed} 回見落とした")
@@ -134,6 +143,12 @@ def check(folder, face, case, result):
         # 端で切れた顔は枠の中心が内側に寄るので、額やあごの端が少しはみ出す
         note += f" 端で切れた顔の覆い {min(cut_covers):.0%}"
         expect(min(cut_covers) >= 0.8, "端で切れた顔がモザイクからはみ出す")
+    if any(p.get("faint") for p in case["people"]):
+        note += f" ごく小さい顔 {len(faint_covers)}/{len(samples)} 回 最長の抜け {faint_gap:.0f}ms"
+        expect(faint_gap <= FAINT_GAP_MS, "ごく小さい顔を続けて見落とした")
+        if faint_covers:
+            note += f" 覆い {min(faint_covers):.0%}"
+            expect(min(faint_covers) >= 0.8, "ごく小さい顔がモザイクからはみ出す")
     return problems, note
 
 

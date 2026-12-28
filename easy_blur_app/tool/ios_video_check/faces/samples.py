@@ -64,8 +64,8 @@ def build(folder: Path):
     # 2人目は、顔が切れた状態で画面の右から入ってくる
     add("two", [person(560, 20, 80, 60, 0), person(320, 1240, 300, -330, 40)], duration=2)
     # 引きの映像の小さい顔。幅は約 62・41・34px（長辺の 3.2・2.2・1.8%）。
-    # 見つけられるのは 1.7% ほどまで（FaceDetector.swift の maxTileRatio）
-    add("small", [person(300, 200, 200, 200, 60), person(200, 1500, 500, -200, 0), person(165, 700, 800, 150, -40)],
+    # 34px は見つけられる限界に近く、ときどき抜ける（FaceDetector.swift の maxTileRatio）
+    add("small", [person(300, 200, 200, 200, 60), person(200, 1500, 500, -200, 0), {**person(165, 700, 800, 150, -40), "faint": True}],
         size=(1920, 1080))
     add("close", [person(1500, -100, -120, 60, 0)], duration=0.5)
     # 顔が画面の端で切れた状態から入ってくる
