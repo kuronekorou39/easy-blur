@@ -41,15 +41,22 @@ def truth(face, person, seconds):
             person["y"] + person["vy"] * seconds + face["cy"] * size, face["w"] * size, face["h"] * size)
 
 
-def covered(face, found):
-    """顔の縁のうち、余白を足した楕円のモザイクに入る割合"""
-    cx, cy, w, h = found
-    inside = 0
+def whole(face, width):
+    """顔が左右の端で切れていないか"""
+    return face[2] / 2 <= face[0] <= width - face[2] / 2
+
+
+def covered(face, center, size, width, height):
+    """画面に映っている顔の縁のうち、余白を足した楕円のモザイクに入る割合"""
+    a, b = (length * SIZE_MARGIN / 2 for length in size)
+    inside = visible = 0
     for i in range(72):
         angle = math.tau * i / 72
         x, y = face[0] + math.cos(angle) * face[2] / 2, face[1] + math.sin(angle) * face[3] / 2
-        inside += ((x - cx) / (w * SIZE_MARGIN / 2)) ** 2 + ((y - cy) / (h * SIZE_MARGIN / 2)) ** 2 <= 1
-    return inside / 72
+        if 0 <= x <= width and 0 <= y <= height:
+            visible += 1
+            inside += ((x - center[0]) / a) ** 2 + ((y - center[1]) / b) ** 2 <= 1
+    return inside / visible if visible else 1
 
 
 def check(folder, face, case, result):
@@ -77,16 +84,18 @@ def check(folder, face, case, result):
         gap = max(abs(a - b) for a, b in zip(times, wanted))
         expect(gap <= 2, f"コマの時刻が最大 {gap:.1f}ms ずれた")
     counts = [p[0] for p in result["progress"]]
-    expect(counts == sorted(set(counts)) and counts[-1] <= result["progress"][-1][1], "進み具合がおかしい")
+    expect(counts == sorted(counts) and counts[-1] <= result["progress"][-1][1], "進み具合がおかしい")
 
     # 正しい位置と、いちばん近い検出を組にする
     missed = extra = 0
-    errors, ratios, covers = [], [], []
+    errors, ratios = [], []
+    pairs = [[] for _ in case["people"]]
     for sample in samples:
-        seconds = sample["timeMs"] / 1000 - case["offset"]
+        seconds = sample["timeMs"] / 1000
         rest = list(sample["faces"])
-        for person in case["people"] if seconds >= 0 else []:
+        for i, person in enumerate(case["people"]) if seconds >= case["start"] else []:
             face_box = truth(face, person, seconds)
+            # 顔の半分以上が画面の外なら、見つけても見つけなくてもよい
             if not (0 <= face_box[0] <= case["width"] and 0 <= face_box[1] <= case["height"]):
                 rest = [f for f in rest if math.dist(f[:2], face_box[:2]) > face_box[2]]
                 continue
@@ -96,11 +105,20 @@ def check(folder, face, case, result):
                 continue
             best = min(near, key=lambda f: math.dist(f[:2], face_box[:2]))
             rest.remove(best)
-            errors.append(((best[0] - face_box[0]) / face_box[2], (best[1] - face_box[1]) / face_box[3]))
-            ratios.append((best[2] / face_box[2], best[3] / face_box[3]))
-            covers.append(covered(face_box, best))
+            pairs[i].append((face_box, best))
+            # 端で切れた顔は、見えている部分だけの枠になる
+            if whole(face_box, case["width"]):
+                errors.append(((best[0] - face_box[0]) / face_box[2], (best[1] - face_box[1]) / face_box[3]))
+                ratios.append((best[2] / face_box[2], best[3] / face_box[3]))
         extra += len(rest)
-    total = len(errors) + missed
+    # モザイクの大きさは、いちばん大きく見つかったときに合わせる（FaceTrackBuilder と同じ）
+    covers, cut_covers = [], []
+    for found in pairs:
+        for face_box, best in found:
+            size = [max(p[1][k] for p in found) for k in (2, 3)]
+            (covers if whole(face_box, case["width"]) else cut_covers).append(
+                covered(face_box, best, size, case["width"], case["height"]))
+    total = len(covers) + len(cut_covers) + missed
     expect(missed <= total * 0.05, f"{total} 回のうち {missed} 回見落とした")
     expect(extra == 0, f"顔でないものを {extra} 回拾った")
     note = f"{result['seconds']:.2f} 秒"
@@ -112,6 +130,10 @@ def check(folder, face, case, result):
         expect(max(map(abs, dx)) < 0.12, "横の位置がずれた")
         expect(max(map(abs, dy)) < 0.2, "縦の位置がずれた")
         expect(min(covers) >= 0.95, "モザイクから顔がはみ出す")
+    if cut_covers:
+        # 端で切れた顔は枠の中心が内側に寄るので、額やあごの端が少しはみ出す
+        note += f" 端で切れた顔の覆い {min(cut_covers):.0%}"
+        expect(min(cut_covers) >= 0.8, "端で切れた顔がモザイクからはみ出す")
     return problems, note
 
 

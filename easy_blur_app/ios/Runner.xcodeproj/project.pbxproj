@@ -21,6 +21,7 @@
 		EB2000000000000000000004 /* VideoProcessorChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000004 /* VideoProcessorChannel.swift */; };
 		EB2000000000000000000005 /* VideoFrameSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000005 /* VideoFrameSource.swift */; };
 		EB2000000000000000000006 /* FaceScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000006 /* FaceScanner.swift */; };
+		EB2000000000000000000007 /* FaceDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1000000000000000000007 /* FaceDetector.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -69,6 +70,7 @@
 		EB1000000000000000000004 /* VideoProcessorChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoProcessorChannel.swift; sourceTree = "<group>"; };
 		EB1000000000000000000005 /* VideoFrameSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameSource.swift; sourceTree = "<group>"; };
 		EB1000000000000000000006 /* FaceScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceScanner.swift; sourceTree = "<group>"; };
+		EB1000000000000000000007 /* FaceDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceDetector.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -137,6 +139,7 @@
 				EB1000000000000000000004 /* VideoProcessorChannel.swift */,
 				EB1000000000000000000005 /* VideoFrameSource.swift */,
 				EB1000000000000000000006 /* FaceScanner.swift */,
+				EB1000000000000000000007 /* FaceDetector.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -297,6 +300,7 @@
 				EB2000000000000000000004 /* VideoProcessorChannel.swift in Sources */,
 				EB2000000000000000000005 /* VideoFrameSource.swift in Sources */,
 				EB2000000000000000000006 /* FaceScanner.swift in Sources */,
+				EB2000000000000000000007 /* FaceDetector.swift in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

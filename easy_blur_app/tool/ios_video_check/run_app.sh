@@ -43,7 +43,7 @@ for access in full limited add; do
   echo $access > "$SAMPLES/access"
   xcrun simctl launch "$DEVICE" $APP
   # アプリが落ちて結果が出ないときも、次の許可に進む
-  for _ in $(seq 180); do
+  for _ in $(seq 400); do
     [ -f "$SAMPLES/result_$access.json" ] && break
     sleep 1
   done

@@ -56,7 +56,7 @@ jobs:
   # 顔写真を動かした動画を調べ、見つけた位置と時刻を正しい値と比べる
   faces:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: easy_blur_app/tool/ios_video_check/faces
@@ -70,9 +70,9 @@ jobs:
         run: |
           cd ../../../ios/Runner
           xcrun -sdk iphoneos swiftc -typecheck -suppress-warnings -target arm64-apple-ios13.0 \
-            VideoFrameSource.swift FaceScanner.swift
+            VideoFrameSource.swift FaceDetector.swift FaceScanner.swift
           swiftc -O -o "$RUNNER_TEMP/check_faces" \
-            VideoFrameSource.swift FaceScanner.swift ../../tool/ios_video_check/faces/main.swift
+            VideoFrameSource.swift FaceDetector.swift FaceScanner.swift ../../tool/ios_video_check/faces/main.swift
       - name: Scan
         run: '"$RUNNER_TEMP/check_faces" "$SAMPLES"'
       - name: Verify
@@ -86,7 +86,7 @@ jobs:
   # 本物のアプリをシミュレーターで動かし、保存ボタンから写真アプリまでを通す
   app:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: easy_blur_app
@@ -127,7 +127,7 @@ jobs:
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install "$DEVICE" build/ios/iphonesimulator/Runner.app
       - name: Run app
-        timeout-minutes: 12
+        timeout-minutes: 22
         run: bash tool/ios_video_check/run_app.sh saved
       - name: Collect results
         if: always()

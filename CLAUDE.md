@@ -76,7 +76,7 @@ python tool/ui_preview/build.py     # 画面をブラウザーで確認する HT
   - iOS: `ios/Runner/`（`VideoMosaicProcessor.swift` が AVFoundation で読み書きし、`MosaicRenderer.swift` が Metal でモザイクを重ねる。受け口は `VideoProcessorChannel.swift`）。HDR の動画は、iOS 標準の書き出しと同じ変換で SDR（BT.709）にして保存する。裏に回ると iOS が描画を止めるため、中断して理由を伝える。
 - 顔の自動検出は、ネイティブ側が動画を先頭から1回通して読みながら調べ、`lib/utils/face_track_builder.dart` が結果を人物ごとのレイヤーにまとめる。
   - Android: `FaceScanner.kt`（ML Kit）が `VideoFrameSampler.kt` で読む。動画の読み取りは書き出しと共通の `VideoDecoders.kt` を通す（iPhone の Dolby Vision 動画を HEVC として読む処理がある）。
-  - iOS: `FaceScanner.swift`（Vision）が、書き出しと共通の `VideoFrameSource.swift` で読む。裏に回ると休み、戻ると続きから調べる。
+  - iOS: `FaceScanner.swift`（Vision）が、書き出しと共通の `VideoFrameSource.swift` で読む。裏に回ると休み、戻ると続きから調べる。Vision は小さい顔に弱く、枠に額が入らないため、`FaceDetector.swift` が画像を分割して調べ、枠を上に広げて Android とそろえている。
 - レイヤーは一覧の順に描かれ、後のものほど上に来る。どれも元の映像から作るため、粗いモザイクの上に細かいモザイクを重ねると、そこだけ細かく見える。
 - **プレビュー・Android・iOS は独立した実装**なので、モザイクの見た目やエフェクトの種類（`MosaicType`/`MosaicShape`）を変更する際は、Dart側の `MosaicPainter` / `MosaicEffectLayer` と、ネイティブ側の `MosaicRenderer.kt` / `MosaicRenderer.swift` をすべて確認・同期する必要がある。
 

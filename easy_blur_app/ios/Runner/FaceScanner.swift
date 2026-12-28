@@ -1,7 +1,6 @@
 import AVFoundation
 import CoreVideo
 import Foundation
-import Vision
 
 /// 顔検出がキャンセルされたことを表す
 struct FaceScanCancelled: Error {}
@@ -10,7 +9,7 @@ struct FaceScanCancelled: Error {}
 private struct FaceScanSuspended: Error {}
 
 /// 動画を一定間隔で調べ、各コマの顔の位置を検出する。Android の FaceScanner.kt に当たる。
-/// 検出は iOS に入っている Vision で行い、コマは端末の外へ送らない。
+/// 検出は iOS に入っている Vision で行い（FaceDetector）、コマは端末の外へ送らない。
 ///
 /// 裏に回ると iOS が動画の読み取りも検出も止めるので、[suspend] で休み、
 /// [resume] で続きから読み直す
@@ -21,17 +20,20 @@ final class FaceScanner {
     let faces: [CGRect]
   }
 
-  /// 目標の時刻よりこれだけ早いコマまでは、その時刻のコマとして採用する（秒）
-  private static let earlyTolerance = 0.010
-  /// 休んだ後、続きの時刻よりどれだけ手前から読み直すか（秒）
-  private static let resumeMargin = 0.5
+  /// 検出にかける画像の長辺 (px)
+  private static let detectLongSide = 1280.0
+
+  // 時刻はミリ秒で持つ。秒で持つと、間隔を足すうちに端数の誤差で選ぶコマが変わる
+  /// 目標の時刻よりこれだけ早いコマまでは、その時刻のコマとして採用する
+  private static let earlyToleranceMs = 10.0
+  /// 休んだ後、続きの時刻よりどれだけ手前から読み直すか
+  private static let resumeMarginMs = 500.0
 
   private let inputURL: URL
-  private let interval: Double
+  private let intervalMs: Double
   private let videoSize: CGSize
-  private let detectLongSide: Double
   private let onProgress: (_ sample: Sample, _ processed: Int, _ total: Int) -> Void
-  private let request: VNDetectFaceRectanglesRequest
+  private let detector = FaceDetector()
 
   private let state = NSCondition()
   private var cancelled = false
@@ -41,17 +43,13 @@ final class FaceScanner {
 
   /// [videoSize] は回転補正後の大きさ
   init(
-    inputURL: URL, intervalMs: Int, videoSize: CGSize, detectLongSide: Double = 1280,
-    revision: Int? = nil,
+    inputURL: URL, intervalMs: Int, videoSize: CGSize,
     onProgress: @escaping (_ sample: Sample, _ processed: Int, _ total: Int) -> Void
   ) {
     self.inputURL = inputURL
-    interval = Double(intervalMs) / 1000
+    self.intervalMs = Double(intervalMs)
     self.videoSize = videoSize
-    self.detectLongSide = detectLongSide
     self.onProgress = onProgress
-    request = VNDetectFaceRectanglesRequest()
-    if let revision = revision { request.revision = revision }
   }
 
   // MARK: - どのスレッドから呼んでもよい操作
@@ -99,19 +97,19 @@ final class FaceScanner {
   // MARK: - 検出
 
   private var samples: [Sample] = []
-  /// 次に調べる時刻（秒）
-  private var next = 0.0
+  /// 次に調べる時刻
+  private var nextMs = 0.0
 
   /// 終わるまで戻らない。顔が無い時刻も、空の結果として含める
   func run() throws -> [Sample] {
     let asset = AVURLAsset(
       url: inputURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-    let duration = asset.duration.seconds
-    guard interval > 0, videoSize.width > 0, videoSize.height > 0, duration > 0 else {
+    let durationMs = asset.duration.seconds * 1000
+    guard intervalMs > 0, videoSize.width > 0, videoSize.height > 0, durationMs > 0 else {
       throw VideoError.unsupportedVideo
     }
-    // 0, interval, 2*interval, ... のうち動画の長さ未満の時刻を調べる
-    let total = max(1, Int((duration / interval).rounded(.up)))
+    // 0, intervalMs, 2*intervalMs, ... のうち動画の長さ未満の時刻を調べる
+    let total = max(1, Int((durationMs / intervalMs).rounded(.up)))
 
     while true {
       let count = try waitUntilActive()
@@ -129,17 +127,18 @@ final class FaceScanner {
     return samples
   }
 
-  /// [next] から動画の終わりまでを調べる
+  /// [nextMs] から動画の終わりまでを調べる
   private func readRest(of asset: AVAsset, total: Int, suspendCount: Int) throws {
     let reader = try AVAssetReader(asset: asset)
-    let scale = min(1, detectLongSide / Double(max(videoSize.width, videoSize.height)))
+    let scale = min(1, Self.detectLongSide / Double(max(videoSize.width, videoSize.height)))
     let frames = try VideoFrameSource(
       asset: asset, reader: reader, width: Self.even(videoSize.width * scale),
       height: Self.even(videoSize.height * scale))
-    if next > 0 {
+    if nextMs > 0 {
       // 読み始めのコマは、時刻が読み始めの時刻に書き換わる。それを調べないよう手前から読む
       reader.timeRange = CMTimeRange(
-        start: CMTime(seconds: max(0, next - Self.resumeMargin), preferredTimescale: 60000),
+        start: CMTime(
+          seconds: max(0, nextMs - Self.resumeMarginMs) / 1000, preferredTimescale: 60000),
         duration: .positiveInfinity)
     }
     guard reader.startReading() else { throw reader.error ?? VideoError.unsupportedVideo }
@@ -153,13 +152,16 @@ final class FaceScanner {
           finished = true
           return
         }
-        let seconds = time.seconds
-        guard seconds >= next - Self.earlyTolerance else { return }
-        let sample = Sample(
-          timeMs: Int((seconds * 1000).rounded()),
-          faces: try detect(frames.standardColor(image)))
+        let timeMs = time.seconds * 1000
+        guard timeMs >= nextMs - Self.earlyToleranceMs else { return }
+        let faces = try detector.detect(frames.standardColor(image)).map {
+          CGRect(
+            x: $0.minX * videoSize.width, y: $0.minY * videoSize.height,
+            width: $0.width * videoSize.width, height: $0.height * videoSize.height)
+        }
+        let sample = Sample(timeMs: Int(timeMs.rounded()), faces: faces)
         samples.append(sample)
-        while next - Self.earlyTolerance <= seconds { next += interval }
+        while nextMs - Self.earlyToleranceMs <= timeMs { nextMs += intervalMs }
         onProgress(sample, min(samples.count, total), total)
       }
     }
@@ -171,17 +173,5 @@ final class FaceScanner {
 
   private static func even(_ value: Double) -> Int {
     return max(2, Int((value / 2).rounded()) * 2)
-  }
-
-  /// 検出し、表示サイズの座標系へ換算して返す
-  private func detect(_ image: CVPixelBuffer) throws -> [CGRect] {
-    try VNImageRequestHandler(cvPixelBuffer: image, orientation: .up).perform([request])
-    return (request.results ?? []).map { face in
-      // Vision の座標は左下が原点で、幅と高さをそれぞれ 1 とする
-      let box = face.boundingBox
-      return CGRect(
-        x: box.minX * videoSize.width, y: (1 - box.maxY) * videoSize.height,
-        width: box.width * videoSize.width, height: box.height * videoSize.height)
-    }
   }
 }

@@ -49,11 +49,11 @@ def build(folder: Path):
     cases, commands = [], []
 
     def add(name, people, size=(1280, 720), rate="30", duration=2, codec=H264, filters="null", before=(),
-            extra=(), offset=0.0, **info):
+            extra=(), start=0.0, **info):
         args, graph, last = scene(photo, people, size, rate, duration)
         file = f"{name}.mp4"
         cases.append({"name": name, "input": file, "width": size[0], "height": size[1],
-                      "people": people, "offset": offset, **info})
+                      "people": people, "start": start, **info})
         commands.append(["ffmpeg", "-y", "-v", "error", *before, *args, "-filter_complex",
                          f"{graph}[{last}]{filters}[out]", "-map", "[out]", *extra, *codec, str(folder / file)])
 
@@ -61,8 +61,11 @@ def build(folder: Path):
     # 速く動く顔。コマの時刻がずれていれば、位置のずれとして見える
     add("fast", [person(480, -40, 100, 420, 0)])
     add("two", [person(560, 20, 80, 60, 0), person(320, 1240, 300, -330, 40)])
-    add("small", [person(300, 200, 200, 200, 60), person(200, 1500, 500, -200, 0)], size=(1920, 1080))
+    # 引きの映像の小さい顔。幅は約 62・41・27px（長辺の 3.2・2.2・1.4%）
+    add("small", [person(300, 200, 200, 200, 60), person(200, 1500, 500, -200, 0), person(130, 700, 800, 150, -40)],
+        size=(1920, 1080))
     add("close", [person(1500, -100, -120, 60, 0)])
+    # 顔が画面の端で切れた状態から入ってくる
     add("edge", [person(480, -200, 60, 60, 0)])
     add("nobody", [], filters="null")
     add("vfr", one, filters="select='if(lt(t,0.7),1,if(lt(t,1.3),not(mod(n,2)),not(mod(n,5))))'",
@@ -73,9 +76,9 @@ def build(folder: Path):
     add("hlg", one, codec=HLG)
     add("uhd", [person(1440, 120, 180, 990, 180)], size=(3840, 2160), duration=1)
     add("tiny", [person(200, 10, 5, 40, 0)], size=(320, 180))
-    add("late", one, before=["-itsoffset", "0.5"], offset=0.5)
+    add("late", one, before=["-itsoffset", "0.5"], start=0.5)
     # アプリでの確認（app_test.dart）で、調べている間に別のアプリへ切り替えるための長い動画
-    add("long", [person(480, 400, 300, 10, 2)], size=(1920, 1080), duration=60)
+    add("long", [person(480, 400, 300, 10, 2)], size=(1920, 1080), duration=12)
     # 途中で裏に回って戻った場合。続きから読んで、同じ結果になること
     add("suspended", one, duration=4, suspendAt=[7, 20])
     add("cancelled", one, cancelAt=5)
@@ -97,7 +100,7 @@ def build(folder: Path):
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-display_rotation:v:0", tag, "-i", str(turned),
                         "-c", "copy", str(folder / f"{name}.mp4")], check=True)
         cases.append({"name": name, "input": f"{name}.mp4", "width": size[0], "height": size[1],
-                      "people": people, "offset": 0.0})
+                      "people": people, "start": 0.0})
 
     # 途中で切れたファイル。途中までの結果を成功として扱わないこと
     whole = folder / "faststart.mp4"
@@ -106,7 +109,7 @@ def build(folder: Path):
     data = whole.read_bytes()
     (folder / "broken.mp4").write_bytes(data[: len(data) // 2])
     cases.append({"name": "broken", "input": "broken.mp4", "width": 1280, "height": 720,
-                  "people": [], "offset": 0.0, "expectFailure": True})
+                  "people": [], "start": 0.0, "expectFailure": True})
 
     (folder / "cases.json").write_text(json.dumps({"face": FACE, "cases": cases}, indent=1), encoding="utf-8")
 
